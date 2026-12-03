@@ -192,6 +192,8 @@ tests/           pytest: parsing, indicators against reference values, search, a
 
 The feed, the chart fetch and the product list run as Textual async workers. Changing the watchlist restarts the feed worker, and a new chart request cancels the previous one so a slow response can't draw the wrong pair.
 
+Why it's built this way, the alternatives I rejected and the known gaps: [docs/DESIGN.md](docs/DESIGN.md).
+
 ## Tests
 
 ```bash
