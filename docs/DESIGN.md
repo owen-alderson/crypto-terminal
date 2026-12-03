@@ -44,3 +44,33 @@ snapshot.py ─ same parsers, REST + short-lived streams ──► __main__ (tex
 
 **6. Crash-safe saves and one shared alerts file.** The watchlist, alerts and settings are JSON files written to a temp file and then renamed into place. A rename replaces the file in one step, so a crash or a full disk mid-save leaves the old file intact instead of a half-written one that would load as defaults; a test makes a write fail halfway and fails on the old code. Because the terminal, `watch` and the MCP server all write `alerts.json`, each one reloads the file, applies only its own change and saves, rather than saving its in-memory copy over alerts another process just added. A shared file needs nothing extra installed or running and stays readable and editable by hand (it is validated on load); the price is that nothing locks it (see Limitations).
 
+## Testing
+
+`pytest` collects 286 tests (154 test functions; some run over several inputs), and all pass at 2.5.2 in about 100 s. None needs the internet:
+
+- **Parsers and maths as plain unit tests.** Exchange messages are tested with frames captured from the live feeds (the perp frames on 2026-10-15, Coinbase REST shapes on 2026-10-17), including malformed, negative and non-finite values. Indicators are checked against published worked examples (StockCharts' RSI table), and the chart renderer against glyph placement, scale, gaps and odd terminal sizes.
+- **Network behaviour against a local websocket server.** Reconnect and backoff, order-book integrity and a venue feed run against a server the test starts on `127.0.0.1`. Coinbase REST is replaced with `httpx.MockTransport`, the other exchanges with fake feeds.
+- **The UI and the MCP server end to end.** 28 headless UI tests drive the real app with Textual's Pilot, and the MCP tools are called through an in-process MCP client.
+- **A regression test for each bug caught.** For example: a save that dies halfway, a cancel that lands in the same event-loop pass as a frame (before Python 3.12, `asyncio.wait_for` could swallow that cancel and hang the one-shot about 1 run in 10 to 20), and venue quotes taken at the moment Coinbase answers.
+
+Features were also run live against the exchanges before merging (the commit messages record these checks), but by hand, not in the suite.
+
+## Limitations and known gaps
+
+- **Coinbase is the backbone.** The watchlist, chart, book and trade tape come only from Coinbase, and a pair Coinbase doesn't list can't be added. The other exchanges contribute their best bid and ask only, not their books or trades.
+- **Prices are floats, not Decimal.** Exchange strings are parsed into Python floats. Precision is handled at the edges instead: book grouping is done in whole integer price ticks so bucket edges don't drift, the one-shot `book` rounds grouped sizes back to Coinbase's decimals, and CLI output goes through `Decimal` so it prints every digit the exchange sent and no float noise. That is enough for a viewer, but it was not enough for money: in the dropped P&L work a float conversion made a value end in .49 and its P&L in .48 for the same holding, and that PR moved to `Decimal`.
+- **Chart history is one request.** Coinbase returns at most 300 candles per request and the chart makes one, so there is no scrolling further back.
+- **Alerts need something running.** They are checked only while the terminal is open with the pair on its watchlist, or while `crypto-terminal watch` runs. There is no hosted service, and the exchanges' data terms (see the README) generally allow personal use only, which rules out simply running one for other people.
+- **Perps cover USDT perpetuals on Binance and Bybit only.** Contracts quoted per 1,000 coins (such as `1000SHIBUSDT`) aren't matched. Liquidations aren't backfilled; Binance sends at most one per pair per second, so its tape is a lower bound, and Bybit reports the bankruptcy price rather than the fill price. The 15-minute open-interest change needs 15 minutes of samples, so the one-shot `perps` command can't show it.
+- **Exchange APIs change under me.** The Binance path move and the Bybit field change both arrived in June 2026 and would each have shown wrong or missing numbers without an error. The tests replay frames captured on one day, so they would not notice the next change.
+- **The shared files aren't locked.** Reloading before each save narrows the window, but two processes saving `alerts.json` at the same instant could still lose one change. The save also doesn't `fsync` (force the data to disk) before the rename, so it protects against a crash of the program better than against a power cut.
+- **CI runs the tests only at release.** The one GitHub Actions workflow runs `pytest` when a version tag is pushed, before publishing to PyPI. Nothing runs them on pull requests.
+
+## What I'd do differently, or next
+
+- **Smaller commits.** The bigger features each landed as a single commit of 500 to 1,000 changed lines (the order book, other exchanges, smart alerts, perps, and the one-shots plus MCP server), and 46 of the 50 non-merge commits list Claude as co-author. Splitting each feature into the feed, the logic, the UI and the docs would make the history reviewable.
+- **Run the tests on every pull request**, not only when publishing.
+- **An opt-in live smoke test**, run on a schedule outside the unit suite, that connects to each exchange and checks the fields still parse, to catch the next silent API change.
+- **Lock `alerts.json`** (or route all writes through one process) and `fsync` before the rename.
+- **Parse to `Decimal` at the boundary** if the tool ever does money maths again.
+- **Features:** a cross-exchange premium alert (for example `premium 10bp`), which needs the alert engine to receive venue quotes as it already receives ticks and funding; a combined order book across exchanges; and paging candle history past 300.
