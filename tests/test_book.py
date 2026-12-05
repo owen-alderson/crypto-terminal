@@ -1,6 +1,7 @@
 """Order book + trade tape: parsing, integrity, and the feed against a local websocket server."""
 
 import asyncio
+import contextlib
 import json
 
 import pytest
@@ -110,15 +111,18 @@ async def test_book_feed_rebuilds_from_a_fresh_snapshot_after_a_malformed_update
     async with serve(handler, "127.0.0.1", 0, max_size=None) as server:
         port = server.sockets[0].getsockname()[1]
         feed = BookFeed("BTC-USD", statuses.append, url=f"ws://127.0.0.1:{port}")
-        task = asyncio.create_task(feed.run())
+
         async def rebuilt():
             while connections < 2 or not feed.book.ready:
                 await asyncio.sleep(0.05)
 
+        task = asyncio.create_task(feed.run())
         try:
             await asyncio.wait_for(rebuilt(), 10)
         finally:
             task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
     assert any("malformed l2update change" in s for s in statuses)
     assert len(feed.book.bids) == 3  # the second connection's snapshot, not the big one
 
