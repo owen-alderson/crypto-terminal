@@ -12,10 +12,12 @@ TICK = {"type": "ticker", "product_id": "BTC-USD", "price": "100", "open_24h": "
 
 async def run_until(feed: Feed, ticks: list, n: int, timeout: float = 10):
     task = asyncio.create_task(feed.run())
+    async def enough():
+        while len(ticks) < n:
+            await asyncio.sleep(0.05)
+
     try:
-        async with asyncio.timeout(timeout):
-            while len(ticks) < n:
-                await asyncio.sleep(0.05)
+        await asyncio.wait_for(enough(), timeout)
     finally:
         task.cancel()
 

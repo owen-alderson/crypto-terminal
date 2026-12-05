@@ -111,10 +111,12 @@ async def test_book_feed_rebuilds_from_a_fresh_snapshot_after_a_malformed_update
         port = server.sockets[0].getsockname()[1]
         feed = BookFeed("BTC-USD", statuses.append, url=f"ws://127.0.0.1:{port}")
         task = asyncio.create_task(feed.run())
+        async def rebuilt():
+            while connections < 2 or not feed.book.ready:
+                await asyncio.sleep(0.05)
+
         try:
-            async with asyncio.timeout(10):
-                while connections < 2 or not feed.book.ready:
-                    await asyncio.sleep(0.05)
+            await asyncio.wait_for(rebuilt(), 10)
         finally:
             task.cancel()
     assert any("malformed l2update change" in s for s in statuses)
