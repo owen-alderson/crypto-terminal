@@ -4,7 +4,7 @@ A free, open-source crypto terminal that runs in your shell. Live spot prices st
 
 ![Crypto terminal demo: live watchlist, candles, order book and trade tape, the pair on other exchanges, perps funding and open interest, price grouping, indicators, coin search, a watch alert and the three views](https://raw.githubusercontent.com/owen-alderson/crypto-terminal/main/docs/demo.gif)
 
-*Demo recorded with made-up data ([`docs/demo_offline.py`](docs/demo_offline.py)).*
+*Demo recorded with made-up data ([`docs/demo_offline.py`](https://github.com/owen-alderson/crypto-terminal/blob/main/docs/demo_offline.py)).*
 
 [![PyPI](https://img.shields.io/pypi/v/crypto-terminal?color=ffb000)](https://pypi.org/project/crypto-terminal/) ![Textual](https://img.shields.io/badge/built%20with-Textual-ffb000) ![Coinbase](https://img.shields.io/badge/data-Coinbase%20Exchange-0052FF)
 
@@ -192,7 +192,7 @@ tests/           pytest: parsing, indicators against reference values, search, a
 
 The feed, the chart fetch and the product list run as Textual async workers. Changing the watchlist restarts the feed worker, and a new chart request cancels the previous one so a slow response can't draw the wrong pair.
 
-Why it's built this way, the alternatives I rejected and the known gaps: [docs/DESIGN.md](docs/DESIGN.md).
+Why it's built this way, the alternatives I rejected and the known gaps: [docs/DESIGN.md](https://github.com/owen-alderson/crypto-terminal/blob/main/docs/DESIGN.md).
 
 ## Tests
 
@@ -212,4 +212,4 @@ It doesn't host, store or resell any market data. Your copy connects straight fr
 
 ## License
 
-MIT, see [LICENSE](LICENSE). Provided as is, with no warranty: this is a market-data viewer, not financial advice.
+MIT, see [LICENSE](https://github.com/owen-alderson/crypto-terminal/blob/main/LICENSE). Provided as is, with no warranty: this is a market-data viewer, not financial advice.
