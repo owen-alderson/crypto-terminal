@@ -32,3 +32,5 @@ crypto-terminal = "crypto_terminal.__main__:main"
 
 [project.urls]
 Homepage = "https://github.com/owen-alderson/crypto-terminal"
+Source = "https://github.com/owen-alderson/crypto-terminal"
+Issues = "https://github.com/owen-alderson/crypto-terminal/issues"
