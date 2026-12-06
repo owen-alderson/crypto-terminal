@@ -138,3 +138,20 @@ def test_a_save_that_dies_midway_keeps_the_old_file(tmp_path, monkeypatch):
         save_watchlist(["SOL-USD"])
     monkeypatch.undo()
     assert json.loads(path.read_text(encoding="utf-8")) == {"symbols": ["BTC-USD", "ETH-USD"]}
+
+
+def test_a_save_reaches_the_disk_before_it_replaces_the_old_file(tmp_path, monkeypatch):
+    path = tmp_path / "watchlist.json"
+    monkeypatch.setattr(app_module, "WATCHLIST_FILE", path)
+    save_watchlist(["BTC-USD"])
+    synced = []
+    real_fsync = app_module.os.fsync
+
+    def fsync(fd):  # at sync time the new data is in the temp file and the old file is untouched
+        synced.append((json.loads(path.with_name("watchlist.json.tmp").read_text(encoding="utf-8")), json.loads(path.read_text(encoding="utf-8"))))
+        real_fsync(fd)
+
+    monkeypatch.setattr(app_module.os, "fsync", fsync)
+    save_watchlist(["SOL-USD"])
+    assert synced == [({"symbols": ["SOL-USD"]}, {"symbols": ["BTC-USD"]})]
+    assert json.loads(path.read_text(encoding="utf-8")) == {"symbols": ["SOL-USD"]}

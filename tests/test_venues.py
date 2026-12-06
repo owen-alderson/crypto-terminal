@@ -105,7 +105,6 @@ async def test_unlisted_pair_stops_the_feed_and_keepalive_pings():
     async with serve(handler, "127.0.0.1", 0) as server:
         feed = Bybit("BTC-USD", url=f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}")
         feed.KEEPALIVE_EVERY = 0.05
-        async with asyncio.timeout(5):
-            await feed.run()  # returns: no retrying a pair the exchange doesn't list
+        await asyncio.wait_for(feed.run(), 5)  # returns: no retrying a pair the exchange doesn't list
     assert received == [{"op": "subscribe", "args": ["orderbook.1.BTCUSDT"]}, '{"op": "ping"}']
     assert feed.status == "not listed (BTCUSDT)"

@@ -42,6 +42,8 @@ def write_json(path: Path, data):
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    with tmp.open("rb+") as f:
+        os.fsync(f.fileno())  # on disk before the rename, or a power cut can leave an empty file
     tmp.replace(path)  # atomic: a crash mid-save never leaves a half-written file
 
 
