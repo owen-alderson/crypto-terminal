@@ -41,13 +41,13 @@ BOOK_DELAY = 0.3  # seconds a pair must stay selected before its book (a ~1 MB s
 def write_json(path: Path, data):
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(data, indent=2))
+    tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
     tmp.replace(path)  # atomic: a crash mid-save never leaves a half-written file
 
 
 def load_watchlist() -> list[str]:
     try:
-        data = json.loads(WATCHLIST_FILE.read_text())
+        data = json.loads(WATCHLIST_FILE.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return list(DEFAULT_WATCHLIST)
     symbols = data.get("symbols") if isinstance(data, dict) else None
@@ -63,7 +63,7 @@ def save_watchlist(symbols: list[str]):
 
 def load_config() -> dict:
     try:
-        data = json.loads(CONFIG_FILE.read_text())
+        data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
     return data if isinstance(data, dict) else {}
@@ -92,7 +92,7 @@ def load_push() -> str | None:
 
 def load_alerts() -> list[Alert]:
     try:
-        data = json.loads(ALERTS_FILE.read_text())
+        data = json.loads(ALERTS_FILE.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return []
     out = []
@@ -121,7 +121,7 @@ def alerts_mtime() -> int | None:
 def watch_pid() -> int | None:
     """pid of a running `crypto-terminal watch`, if any (a pid file left by a crash doesn't count)."""
     try:
-        pid = int(WATCH_PID_FILE.read_text())
+        pid = int(WATCH_PID_FILE.read_text(encoding="utf-8"))
         os.kill(pid, 0)
     except PermissionError:
         return pid  # alive, owned by another user

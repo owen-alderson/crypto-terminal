@@ -37,7 +37,7 @@ async def watch(out=lambda line: print(line, flush=True),  # flushed: `>> alerts
         return 1
     pid_file = config.WATCH_PID_FILE
     pid_file.parent.mkdir(parents=True, exist_ok=True)
-    pid_file.write_text(str(os.getpid()))
+    pid_file.write_text(str(os.getpid()), encoding="utf-8")
     watcher = Watcher(config.load_alerts())
     seen, push_url = config.alerts_mtime(), config.load_push()
     feed_task, feed_key, sends = None, None, set()
