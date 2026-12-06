@@ -192,7 +192,7 @@ def test_alerts_roundtrip_and_bad_files(tmp_path, monkeypatch):
     assert load_alerts() == saved
     assert not path.with_name("alerts.json.tmp").exists()  # saved via a temp file, renamed into place
     for bad in ("{not json", '{"symbol": "BTC-USD"}'):
-        path.write_text(bad)
+        path.write_text(bad, encoding="utf-8")
         assert load_alerts() == []
     path.write_text(json.dumps([
         {"symbol": "BTC-USD", "kind": ">", "level": 1},
@@ -204,7 +204,7 @@ def test_alerts_roundtrip_and_bad_files(tmp_path, monkeypatch):
         {"symbol": "BTC-USD", "kind": "move", "level": 500, "ref": 1},
         {"symbol": 5, "kind": ">", "level": 1},
         ["BTC-USD", ">", 1], "garbage",
-    ]))
+    ]), encoding="utf-8")
     assert load_alerts() == [Alert("BTC-USD", ">", 1)]
 
 
