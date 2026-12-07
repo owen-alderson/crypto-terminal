@@ -83,11 +83,11 @@ def test_watchlist_roundtrip_and_bad_files(tmp_path, monkeypatch):
     assert load_watchlist() == app_module.DEFAULT_WATCHLIST  # missing file
     save_watchlist(["BTC-USD", "DOGE-USD"])
     assert load_watchlist() == ["BTC-USD", "DOGE-USD"]
-    path.write_text("{not json")
+    path.write_text("{not json", encoding="utf-8")
     assert load_watchlist() == app_module.DEFAULT_WATCHLIST
-    path.write_text('["BTC-USD"]')
+    path.write_text('["BTC-USD"]', encoding="utf-8")
     assert load_watchlist() == app_module.DEFAULT_WATCHLIST
-    path.write_text('{"symbols": ["BTC-USD", "BTC-USD", 5, "bad pair", "ETH-USD"]}')
+    path.write_text('{"symbols": ["BTC-USD", "BTC-USD", 5, "bad pair", "ETH-USD"]}', encoding="utf-8")
     assert load_watchlist() == ["BTC-USD", "ETH-USD"]
 
 
@@ -103,9 +103,9 @@ def test_indicators_config_roundtrip_and_bad_files(tmp_path, monkeypatch):
     save_indicators({"rsi", "sma20"})
     assert load_indicators() == ["sma20", "rsi"]
     for bad in ("{not json", '["rsi"]', '{"indicators": "rsi"}'):
-        path.write_text(bad)
+        path.write_text(bad, encoding="utf-8")
         assert load_indicators() == []
-    path.write_text('{"indicators": ["rsi", "macd", 5, "rsi"]}')
+    path.write_text('{"indicators": ["rsi", "macd", 5, "rsi"]}', encoding="utf-8")
     assert load_indicators() == ["rsi"]
 
 
@@ -130,14 +130,14 @@ def test_a_save_that_dies_midway_keeps_the_old_file(tmp_path, monkeypatch):
     real_write = type(path).write_text
 
     def dies_midway(self, text, *args, **kwargs):  # disk full / power cut: half the bytes, then an error
-        real_write(self, text[: len(text) // 2])
+        real_write(self, text[: len(text) // 2], *args, **kwargs)
         raise OSError("No space left on device")
 
     monkeypatch.setattr(type(path), "write_text", dies_midway)
     with pytest.raises(OSError):
         save_watchlist(["SOL-USD"])
     monkeypatch.undo()
-    assert json.loads(path.read_text()) == {"symbols": ["BTC-USD", "ETH-USD"]}
+    assert json.loads(path.read_text(encoding="utf-8")) == {"symbols": ["BTC-USD", "ETH-USD"]}
 
 
 def test_a_save_reaches_the_disk_before_it_replaces_the_old_file(tmp_path, monkeypatch):
@@ -148,10 +148,10 @@ def test_a_save_reaches_the_disk_before_it_replaces_the_old_file(tmp_path, monke
     real_fsync = app_module.os.fsync
 
     def fsync(fd):  # at sync time the new data is in the temp file and the old file is untouched
-        synced.append((json.loads(path.with_name("watchlist.json.tmp").read_text()), json.loads(path.read_text())))
+        synced.append((json.loads(path.with_name("watchlist.json.tmp").read_text(encoding="utf-8")), json.loads(path.read_text(encoding="utf-8"))))
         real_fsync(fd)
 
     monkeypatch.setattr(app_module.os, "fsync", fsync)
     save_watchlist(["SOL-USD"])
     assert synced == [({"symbols": ["SOL-USD"]}, {"symbols": ["BTC-USD"]})]
-    assert json.loads(path.read_text()) == {"symbols": ["SOL-USD"]}
+    assert json.loads(path.read_text(encoding="utf-8")) == {"symbols": ["SOL-USD"]}

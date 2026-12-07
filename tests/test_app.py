@@ -134,7 +134,7 @@ async def test_add_remove_persist(offline):
         await type_command(pilot, "rm ADA-USD")
         assert "ADA-USD" not in app.symbols
         assert app.query_one(PriceTable).row_count == 5
-    saved = json.loads(offline.read_text())["symbols"]
+    saved = json.loads(offline.read_text(encoding="utf-8"))["symbols"]
     assert saved == ["BTC-USD", "ETH-USD", "XRP-USD", "SOL-USD", "DOGE-USD"]
 
     app = TerminalApp()  # restart: list comes back from disk
@@ -182,7 +182,7 @@ async def test_stale_status(offline):
 
 
 async def test_empty_watchlist_stops_feed(offline):
-    offline.write_text('{"symbols": ["BTC-USD"]}')
+    offline.write_text('{"symbols": ["BTC-USD"]}', encoding="utf-8")
     app = TerminalApp()
     async with app.run_test() as pilot:
         await pilot.pause()
@@ -220,7 +220,7 @@ async def test_indicators_toggle_persist_and_draw_on_short_history(offline):
         await type_command(pilot, "ind macd")
         assert "usage: ind" in " ".join(n.message for n in app._notifications)
         assert chart.indicators == {"sma20", "vwap"}
-    assert json.loads((offline.parent / "config.json").read_text()) == {"indicators": ["sma20", "vwap"]}
+    assert json.loads((offline.parent / "config.json").read_text(encoding="utf-8")) == {"indicators": ["sma20", "vwap"]}
 
     app = TerminalApp()  # restart: choice comes back from disk
     async with app.run_test() as pilot:
@@ -287,7 +287,7 @@ async def test_alert_fires_once_with_bell_toast_and_desktop_notification(offline
         await pilot.pause()
         assert any(n.severity == "error" and n.message == DESKTOP[0] for n in app._notifications)
         assert table.get_cell("BTC-USD", "sym").plain == "BTC-USD"
-        assert json.loads((offline.parent / "alerts.json").read_text()) == []
+        assert json.loads((offline.parent / "alerts.json").read_text(encoding="utf-8")) == []
 
 
 async def test_alerts_list_unalert_and_persist(offline):
@@ -571,7 +571,7 @@ async def test_spread_and_print_alerts_fire_repeatedly_and_trades_stream_only_wh
                 in [n.message for n in app._notifications])
         await type_command(pilot, "unalert 2")
         assert FakeFeed.instances[-1].trade_symbols == []
-    config = json.loads((offline.parent / "config.json").read_text())
+    config = json.loads((offline.parent / "config.json").read_text(encoding="utf-8"))
     assert config == {"push": "https://ntfy.sh/my-topic"}
 
 
@@ -581,20 +581,20 @@ async def test_alert_changes_from_another_process_are_picked_up_and_a_running_wa
         await pilot.pause()
         await type_command(pilot, "ind rsi")  # config.json keeps both settings
         await type_command(pilot, "push t1")
-        assert json.loads((offline.parent / "config.json").read_text()) == {
+        assert json.loads((offline.parent / "config.json").read_text(encoding="utf-8")) == {
             "indicators": ["rsi"], "push": "https://ntfy.sh/t1"}
         app_module.save_alerts([app_module.Alert("BTC-USD", ">", 100)])  # e.g. a second terminal
         await pilot.pause(1.2)
         assert app.alerts == [app_module.Alert("BTC-USD", ">", 100)]
         assert app.query_one(PriceTable).get_cell("BTC-USD", "sym").plain == "BTC-USD 🔔"
 
-        (offline.parent / "watch.pid").write_text(str(os.getpid()))  # `crypto-terminal watch` is running
+        (offline.parent / "watch.pid").write_text(str(os.getpid()), encoding="utf-8")  # `crypto-terminal watch` is running
         await pilot.pause(1.2)
         assert f"alerts checked by watch (pid {os.getpid()})" in str(app.query_one("#status").render())
         FakeFeed.instances[-1].on_tick(Tick("BTC-USD", 101.0, 90.0))
         assert DESKTOP == [] and len(app.alerts) == 1  # watch fires it, not the terminal too
 
-        (offline.parent / "watch.pid").write_text("999999999")  # watch crashed: a stale pid file doesn't count
+        (offline.parent / "watch.pid").write_text("999999999", encoding="utf-8")  # watch crashed: a stale pid file doesn't count
         await pilot.pause(1.2)
         FakeFeed.instances[-1].on_tick(Tick("BTC-USD", 101.0, 90.0))
         assert DESKTOP == ["BTC-USD > 100.00 · now 101.00"] and app.alerts == []
@@ -703,7 +703,7 @@ async def test_d_shows_perps_for_the_selected_pair_and_closes_them(offline, monk
 
 
 async def test_perp_pane_says_when_a_pair_has_no_perp(offline):
-    (offline.parent / "watchlist.json").write_text(json.dumps({"symbols": ["BTC-EUR"]}))
+    (offline.parent / "watchlist.json").write_text(json.dumps({"symbols": ["BTC-EUR"]}), encoding="utf-8")
     app = TerminalApp()
     async with app.run_test(size=(150, 40)) as pilot:
         await pilot.pause()
@@ -714,7 +714,7 @@ async def test_perp_pane_says_when_a_pair_has_no_perp(offline):
 
 
 async def test_terminal_rejects_funding_and_liq_alerts_without_usdt_perp(offline):
-    (offline.parent / "watchlist.json").write_text(json.dumps({"symbols": ["BTC-EUR"]}))
+    (offline.parent / "watchlist.json").write_text(json.dumps({"symbols": ["BTC-EUR"]}), encoding="utf-8")
     app = TerminalApp()
     async with app.run_test(size=(150, 40)) as pilot:
         await pilot.pause()
@@ -752,7 +752,7 @@ async def test_funding_and_liq_alerts_open_perp_feeds_only_for_their_pairs(offli
 
         await type_command(pilot, "alert ETH-USD liq 100k")
         await pilot.pause()
-        (offline.parent / "watch.pid").write_text(str(os.getpid()))  # a running watch checks them instead
+        (offline.parent / "watch.pid").write_text(str(os.getpid()), encoding="utf-8")  # a running watch checks them instead
         await pilot.pause(1.2)
         PERP_FEEDS[-1].handle({"topic": "allLiquidation.ETHUSDT", "type": "snapshot",
                                "data": [{"T": 1792074622444, "s": "ETHUSDT", "S": "Buy", "v": "50", "p": "2358.95"}]})

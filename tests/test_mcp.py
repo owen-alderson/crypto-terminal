@@ -88,6 +88,6 @@ def test_set_alert_says_what_will_check_it(server):
     app_module.save_watchlist(["BTC-USD"])
     assert "terminal is open" in call(server, "set_alert", alert="BTC-USD spread 5bp")["fires"]
     assert "won't fire yet" in call(server, "set_alert", alert="SOL-USD liq 1m")["fires"]
-    app_module.WATCH_PID_FILE.write_text(str(os.getpid()))  # a live pid: watch is running
+    app_module.WATCH_PID_FILE.write_text(str(os.getpid()), encoding="utf-8")  # a live pid: watch is running
     assert call(server, "set_alert", alert="SOL-USD print 500k")["fires"] == \
         f"checked now by crypto-terminal watch (pid {os.getpid()})"

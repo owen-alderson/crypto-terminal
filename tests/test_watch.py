@@ -49,7 +49,7 @@ async def test_watch_fires_saves_reloads_and_cleans_up(setup):
     out, err = [], []
     task = asyncio.create_task(watch(out.append, err.append))
     await asyncio.sleep(0.1)
-    assert int((tmp_path / "watch.pid").read_text()) == os.getpid()
+    assert int((tmp_path / "watch.pid").read_text(encoding="utf-8")) == os.getpid()
     assert err[0] == "watching 2 alerts on 2 pairs · push https://ntfy.sh/my-topic · Ctrl-C stops"
     feed = FakeFeed.instances[-1]
     assert feed.symbols == ["BTC-USD", "ETH-USD"] and feed.trade_symbols == ["ETH-USD"]
@@ -87,11 +87,11 @@ async def test_watch_one_shot_fire_keeps_alerts_added_just_before_it(setup):
 
 async def test_only_one_watch_at_a_time(setup):
     tmp_path, _, _ = setup
-    (tmp_path / "watch.pid").write_text(str(os.getpid()))  # a live process
+    (tmp_path / "watch.pid").write_text(str(os.getpid()), encoding="utf-8")  # a live process
     err = []
     assert await watch(err=err.append) == 1
     assert err == [f"already running (pid {os.getpid()})"]
-    assert (tmp_path / "watch.pid").read_text() == str(os.getpid())  # left alone
+    assert (tmp_path / "watch.pid").read_text(encoding="utf-8") == str(os.getpid())  # left alone
 
 
 async def test_watch_with_no_alerts_says_how_to_add_them(setup):
