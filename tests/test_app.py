@@ -14,7 +14,8 @@ from crypto_terminal.derivs import BinancePerp, BybitPerp
 from crypto_terminal.feed import Tick
 from crypto_terminal.history import Candle, Product
 from crypto_terminal.theme import GREEN, RED
-from crypto_terminal.widgets import ChartPane, DepthPane, DerivsPane, PairPicker, PriceTable, VenuesPane
+from crypto_terminal.widgets import (ChartPane, CorrelationPane, DepthPane, DerivsPane, PairPicker, PriceTable,
+                                     VenuesPane)
 
 PRODUCTS = [Product(f"{base}-{quote}", base, quote, name) for base, name in
             (("BTC", "Bitcoin"), ("ETH", "Ethereum"), ("XRP", "XRP"), ("SOL", "Solana"), ("ADA", "Cardano"),
@@ -762,3 +763,51 @@ async def test_funding_and_liq_alerts_open_perp_feeds_only_for_their_pairs(offli
 
 BINANCE_FUNDING = {"e": "markPriceUpdate", "E": 1792074305000, "s": "ETHUSDT", "p": "2366.1", "i": "2366.5",
                    "r": "0.0001", "T": 1792080000000}
+
+
+async def test_c_compares_the_selected_pair_with_the_watchlist(offline, monkeypatch):
+    import math
+    import random
+
+    fetched = []
+
+    async def candles(client, symbol, granularity):
+        fetched.append((symbol, granularity))
+        rng, price, out = random.Random(granularity), 100.0, []
+        for i in range(300):
+            step = rng.gauss(0, 0.01)  # every pair gets the same moves at a given timeframe...
+            price *= math.exp(2 * step if symbol == "ETH-USD" else step)  # ...ETH twice as big
+            out.append(Candle(i * granularity, price, price, price, price, 1.0))
+        return out
+
+    monkeypatch.setattr(app_module, "fetch_candles", candles)
+    app = TerminalApp()
+    async with app.run_test(size=(150, 50)) as pilot:
+        await pilot.pause()
+        pane = app.query_one(CorrelationPane)
+        assert not pane.display
+        fetched.clear()
+        await pilot.press("c")
+        await pilot.pause(0.2)
+        assert pane.display and fetched == [(s, 60) for s in app_module.DEFAULT_WATCHLIST]
+        text = pane.render().plain
+        assert "BTC-USD vs watchlist" in text and "300 × 1m candles, 5h" in text
+        assert "ETH-USD     1.00  2.00" in text and "β: % move per 1% move in BTC" in text
+
+        fetched.clear()
+        await pilot.press("4")  # 1h candles: the pane refetches at the new timeframe
+        await pilot.pause(0.2)
+        assert [f for f in fetched if f[1] == 3600 and f[0] != "BTC-USD"] == [
+            (s, 3600) for s in app_module.DEFAULT_WATCHLIST[1:]]
+        assert "300 × 1h candles, 12 days" in pane.render().plain
+
+        fetched.clear()
+        await pilot.press("down")  # ETH: the same candles, compared the other way round
+        await pilot.pause(0.2)
+        assert fetched == [("ETH-USD", 3600)]  # only the chart's own fetch
+        text = pane.render().plain
+        assert "ETH-USD vs watchlist" in text and "BTC-USD     1.00  0.50" in text
+
+        await pilot.press("c")
+        await pilot.pause()
+        assert not pane.display and not [w for w in app.workers if w.group == "correlation" and w.is_running]
