@@ -485,7 +485,7 @@ class CorrelationPane(Widget):
 
     def set_symbols(self, symbols: list[str]):
         self.symbols = symbols
-        self.styles.height = len(symbols) + 6  # title, span, column names, other pairs, three footnotes
+        self.styles.height = len(symbols) + 5  # title, span, column names, the other pairs, three footnotes
 
     def render(self):
         width = self.size.width
