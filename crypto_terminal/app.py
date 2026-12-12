@@ -21,7 +21,8 @@ from .feed import STALE_AFTER, Feed, Tick
 from .history import GRANULARITIES, SYMBOL_RE, fetch_candles, fetch_products, product_exists, search_products
 from .theme import AMBER
 from .venues import VENUES, rate_symbol
-from .widgets import INDICATORS, ChartPane, DepthPane, DerivsPane, PairPicker, PriceTable, VenuesPane
+from .widgets import (INDICATORS, ChartPane, CorrelationPane, DepthPane, DerivsPane, PairPicker, PriceTable,
+                      VenuesPane)
 
 CONFIG_DIR = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "crypto-terminal"
 WATCHLIST_FILE = CONFIG_DIR / "watchlist.json"
@@ -211,11 +212,12 @@ class TerminalApp(App):
         ("g", "group_book", "Group book prices"),
         ("x", "toggle_venues", "Other exchanges"),
         ("d", "toggle_derivs", "Perps: funding, open interest, liquidations"),
+        ("c", "toggle_correlation", "Correlation with the watchlist"),
     ]
 
     def compose(self) -> ComposeResult:
         yield Static("CRYPTO TERMINAL · COINBASE SPOT · [1-6] [ ] timeframe · [+ -] zoom · [f] view · "
-                     "[b] book [g] group · [x] exchanges [d] perps · [/] command", id="title", markup=False)
+                     "[b] book [g] group · [x] exchanges [d] perps [c] correlation · [/] command", id="title", markup=False)
         with Horizontal(id="main"):
             yield PriceTable(id="watchlist")
             with Vertical(id="chart-col"):
@@ -224,6 +226,7 @@ class TerminalApp(App):
             with Vertical(id="side"):
                 yield VenuesPane(id="venues")
                 yield DerivsPane(id="derivs")
+                yield CorrelationPane(id="correlation")
                 yield DepthPane(id="depth")
         yield Input(placeholder="add SOL-USD · add solana · rm ADA-USD · ind sma20 ema50 vwap rsi · ind off · "
                                 "alert BTC-USD > 90000 · alert BTC-USD print 500k · alert BTC-USD liq 1m · alerts · "
@@ -243,8 +246,9 @@ class TerminalApp(App):
         self.view = "split"
         self.show_book = self.size.width >= BOOK_MIN_WIDTH  # split and chart views
         self.book_beside_watchlist = False  # watchlist view: `b` adds the book beside it
-        self.show_venues = self.show_derivs = False
+        self.show_venues = self.show_derivs = self.show_correlation = False
         self.query_one(VenuesPane).display = self.query_one(DerivsPane).display = False
+        self.query_one(CorrelationPane).display = False
         self.perp_alert_symbols: list[str] = []
         table = self.query_one(PriceTable)
         table.set_symbols(self.symbols)
@@ -390,11 +394,16 @@ class TerminalApp(App):
         self.restart_book()
         self.restart_venues()
         self.restart_derivs()
+        pane = self.query_one(CorrelationPane)
+        pane.symbol = self.selected  # the candles are already there: only the comparison changes
+        pane.refresh()
 
     def action_timeframe(self, key: str):
         self.timeframe = key
         self.refresh_bar()
         self.load_chart()
+        if self.show_correlation:
+            self.restart_correlation()
 
     def action_step_timeframe(self, step: int):
         keys = list(GRANULARITIES)
@@ -508,6 +517,38 @@ class TerminalApp(App):
         await asyncio.sleep(BOOK_DELAY)  # scrolling past a pair opens nothing
         pane.feeds, pane.since = [perp(symbol) for perp in PERPS], time.time()
         await asyncio.gather(*(feed.run() for feed in pane.feeds))
+
+    # ── correlation ──
+
+    def action_toggle_correlation(self):
+        self.show_correlation = not self.show_correlation
+        self.restart_correlation()
+
+    def restart_correlation(self):
+        """Candles for every watchlist pair at the chart's timeframe, fetched only while the pane is visible."""
+        pane = self.query_one(CorrelationPane)
+        pane.display = self.show_correlation
+        pane.symbol, pane.label = self.selected, GRANULARITIES[self.timeframe][0]
+        pane.set_symbols(list(self.symbols))
+        pane.candles, pane.fetched_at = {}, None  # never compare against another timeframe's candles
+        pane.loading = bool(pane.display and self.symbols)
+        if pane.loading:
+            self.run_correlation(list(self.symbols), GRANULARITIES[self.timeframe][1])
+        else:
+            self.workers.cancel_group(self, "correlation")
+        pane.refresh()
+
+    @work(exclusive=True, group="correlation")
+    async def run_correlation(self, symbols: list[str], granularity: int):
+        pane = self.query_one(CorrelationPane)
+        for symbol in symbols:  # one at a time: a long watchlist stays well inside Coinbase's rate limit
+            try:
+                pane.candles[symbol] = await fetch_candles(self.http, symbol, granularity)
+            except httpx.HTTPError:
+                pass  # the pane says "history unavailable" for this pair
+            pane.refresh()
+        pane.loading, pane.fetched_at = False, time.time()
+        pane.refresh()
 
     def refresh_bar(self):
         bar = Text(f" {self.selected or '—'} │ ")
@@ -672,6 +713,7 @@ class TerminalApp(App):
         self.query_one(PriceTable).set_alerts({a.symbol for a in self.alerts})
         self.restart_feed()
         self.sync_perp_alerts()
+        self.restart_correlation()
         if not self.symbols:
             self.load_chart()
             self.restart_book()

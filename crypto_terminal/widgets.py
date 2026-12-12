@@ -12,6 +12,7 @@ from textual.widgets.option_list import Option
 
 from . import chart
 from .chart import fmt_price
+from .correlation import comovement
 from .book import BookFeed, big_threshold, default_step, flow, group_steps, prints, step_decimals
 from .derivs import PerpFeed
 from .feed import STALE_AFTER, Tick
@@ -459,4 +460,69 @@ class DerivsPane(Widget):
             lines.append(line)
         lines = lines[:max(0, height - 1)]
         lines.append(Text("Binance: max 1/s, a lower bound"[:width], style=AXIS))
+        return Text("\n").join(lines)
+
+
+def fmt_span(seconds: float) -> str:
+    """How much history the candles cover: hours up to two days, then days."""
+    hours = seconds / 3600
+    return f"{hours:.0f}h" if hours < 48 else f"{hours / 24:.0f} days"
+
+
+class CorrelationPane(Widget):
+    """How every other watchlist pair moves with the selected one (correlation.py), from candle history."""
+
+    DEFAULT_CSS = "CorrelationPane { width: 35; border-left: solid #ffb000; }"
+    PAIR_W, NUM_W = 10, 6
+
+    def on_mount(self):
+        self.symbol: str | None = None
+        self.label = ""  # the timeframe the candles were fetched at, "1h"
+        self.candles: dict[str, list[Candle]] = {}
+        self.loading = False
+        self.fetched_at: float | None = None
+        self.set_symbols([])
+
+    def set_symbols(self, symbols: list[str]):
+        self.symbols = symbols
+        self.styles.height = len(symbols) + 5  # title, span, column names, the other pairs, three footnotes
+
+    def render(self):
+        width = self.size.width
+        lines = [Text(f"{self.symbol or '—'} vs watchlist"[:width], style=f"bold {AMBER}")]
+        base = self.candles.get(self.symbol)
+        if not self.symbol or not base:
+            if self.symbol:
+                lines.append(Text("loading candles…" if self.loading else "history unavailable", style=AXIS))
+            return Text("\n").join(lines)
+        lines.append(Text(f"{len(base)} × {self.label} candles, {fmt_span(base[-1].t - base[0].t)}"[:width],
+                          style=AXIS))
+        lines.append(Text(f"{'':{self.PAIR_W}}{'corr':>{self.NUM_W}}{'β':>{self.NUM_W}}", style=AXIS))
+        found, missing = [], []
+        for symbol in self.symbols:
+            if symbol == self.symbol:
+                continue
+            other = self.candles.get(symbol)
+            result = comovement(symbol, base, other) if other else None
+            if result:
+                found.append(result)
+            else:
+                missing.append(symbol)
+        bar_w = max(0, width - self.PAIR_W - 2 * self.NUM_W - 1)
+        for result in sorted(found, key=lambda r: r.corr, reverse=True):
+            line = Text(f"{result.symbol:<{self.PAIR_W}}{result.corr:>{self.NUM_W}.2f}{result.beta:>{self.NUM_W}.2f} ")
+            line.append("█" * round(abs(result.corr) * bar_w), style=GREEN if result.corr >= 0 else RED)
+            lines.append(line)
+        for symbol in missing:
+            if symbol in self.candles:
+                why = "too little history"
+            else:
+                why = "loading…" if self.loading else "history unavailable"
+            lines.append(Text(f"{symbol:<{self.PAIR_W}}{why}"[:width], style=AXIS))
+        base_coin = self.symbol.partition("-")[0]
+        lines.append(Text("corr: of returns, -1 to 1"[:width], style=AXIS))
+        lines.append(Text(f"β: % move per 1% move in {base_coin}"[:width], style=AXIS))
+        if self.fetched_at:
+            stamp = datetime.fromtimestamp(self.fetched_at, timezone.utc).strftime("%H:%M UTC")
+            lines.append(Text(f"candles as of {stamp}"[:width], style=AXIS))
         return Text("\n").join(lines)

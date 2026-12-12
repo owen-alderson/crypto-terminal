@@ -1,6 +1,6 @@
 # crypto-terminal
 
-A free, open-source crypto terminal that runs in your shell. Live spot prices stream straight from the Coinbase Exchange public websocket: no API key, no account, no polling. Candlestick charts with a live last bar, a live order book and trade tape, the same pair on Kraken, Binance, Bybit and OKX, perpetual futures context (funding, open interest, liquidations), indicators, search across every Coinbase pair, and alerts for fast moves, wide spreads, big orders, volume spikes, funding and liquidations that can run in the background and push to your phone. Prices, the book, other exchanges and perps are also one-shot commands with `--json`, and an MCP server lets Claude read the same live data and set alerts.
+A free, open-source crypto terminal that runs in your shell. Live spot prices stream straight from the Coinbase Exchange public websocket: no API key, no account, no polling. Candlestick charts with a live last bar, a live order book and trade tape, the same pair on Kraken, Binance, Bybit and OKX, perpetual futures context (funding, open interest, liquidations), how the watchlist moves together (correlation and beta), indicators, search across every Coinbase pair, and alerts for fast moves, wide spreads, big orders, volume spikes, funding and liquidations that can run in the background and push to your phone. Prices, the book, other exchanges and perps are also one-shot commands with `--json`, and an MCP server lets Claude read the same live data and set alerts.
 
 ![Crypto terminal demo: live watchlist, candles, order book and trade tape, the pair on other exchanges, perps funding and open interest, price grouping, indicators, coin search, a watch alert and the three views](https://raw.githubusercontent.com/owen-alderson/crypto-terminal/main/docs/demo.gif)
 
@@ -33,6 +33,7 @@ Or `pip install crypto-terminal` into any virtualenv.
   - **liquidations**: positions the exchange closed by force, newest first, in USDT, from when the panel opened (they're not backfilled). A closed long is a forced sell (red), a closed short a forced buy (green). Binance sends at most one per pair per second, so its tape is a lower bound; Bybit gives the position's bankruptcy price rather than the fill price, so its amounts are close but not exact.
 
   `BTC-USD` maps to the `BTCUSDT` perp; pairs quoted in EUR or BTC say `no USDT perp`, and a coin with no perp says `not listed` (some small coins trade only as 1000-coin contracts, such as Binance's `1000SHIBUSDT`, which aren't matched). Like the other panels, a dropped connection shows its status, never its last numbers.
+- **Correlation** (`c`): how every other watchlist pair moves with the highlighted one, over the last 300 candles at the chart's timeframe (5 hours of 1m candles, up to 300 days of 1d). **corr** runs from -1 to 1: near 1 the two move together, so holding both adds little diversification; near 0 they move independently. **β** is how far the other pair moves, in percent, for each 1% move in the highlighted one: a β of 1.5 against BTC means a 2% BTC move has typically come with a 3% move. Pairs are sorted from most to least correlated. Both come from log returns of candle closes, using only the candle times both pairs have (Coinbase leaves out candles in which nothing traded), and a pair with fewer than 20 shared returns says `too little history` instead of showing a number. The candles are fetched one pair at a time when the panel opens and when the timeframe or the watchlist changes; moving the selection only changes which pair the others are compared with. The panel shows when the candles were fetched, because the numbers are as of then, not live.
 - **Indicators**: SMA 20, EMA 50 and VWAP (resets at the UTC day) over the candles, RSI 14 in its own panel.
 - **Coin search**: `add solana` lists every online Solana pair (USD, USDC, USDT, EUR, GBP and BTC quotes first). Exact pairs like `add SOL-BTC` add directly. Sub-cent and BTC-quoted prices keep 5 significant figures.
 - **Alerts**: on a price level or a percentage move (these fire once), or watch alerts that stay armed:
@@ -74,6 +75,7 @@ Coinbase pushes an update on every trade (bursts are batched); nothing is polled
 | `g` | Group book prices more coarsely (wraps back to ungrouped) |
 | `x` | Show / hide the pair on other exchanges (above the book) |
 | `d` | Show / hide perps: funding, premium, open interest, liquidations (above the book) |
+| `c` | Show / hide each watchlist pair's correlation and beta with the highlighted pair (above the book) |
 | `/` or `:` | Open command bar (`esc` closes it) |
 | `ctrl+q` | Quit |
 
@@ -182,6 +184,7 @@ crypto_terminal/
   mcp_server.py  `crypto-terminal mcp`: the MCP tools
   venues.py      Kraken, Binance, Bybit, OKX best bid/ask feeds; USDT → USD conversion
   derivs.py      Binance + Bybit perp feeds: funding, premium, open interest, liquidations
+  correlation.py correlation and beta of candle returns between two pairs
   chart.py       the chart as a pure function: candles in, text lines out; wick tips exact to half a row, solid whole-row bodies
   theme.py       the colour palette
   widgets.py     PriceTable (watchlist), ChartPane (draws chart.py's lines), PairPicker (search results)
