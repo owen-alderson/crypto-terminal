@@ -25,4 +25,7 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: pip install -r requirements.txt
-      - run: pytest
+      # fail on any file read/write that relies on the platform's default encoding
+      - run: pytest -W error::EncodingWarning
+        env:
+          PYTHONWARNDEFAULTENCODING: "1"
