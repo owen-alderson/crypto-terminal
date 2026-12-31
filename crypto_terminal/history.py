@@ -74,9 +74,11 @@ def search_products(products: list[Product], query: str) -> list[Product]:
     return sorted((p for p in products if p.base.startswith(q) or p.name.upper().startswith(q)), key=rank)
 
 
-async def fetch_candles(client: httpx.AsyncClient, symbol: str, granularity: int) -> list[Candle]:
-    """Return the last MAX_CANDLES candles, oldest first. Raises httpx.HTTPError / ValueError (not JSON)."""
-    end = int(time.time())
+async def fetch_candles(client: httpx.AsyncClient, symbol: str, granularity: int,
+                        end: int | None = None) -> list[Candle]:
+    """Return the MAX_CANDLES candles up to `end` (default: now), oldest first.
+    Raises httpx.HTTPError / ValueError (not JSON)."""
+    end = int(time.time()) if end is None else end
     resp = await client.get(f"{REST_BASE}/products/{symbol}/candles", params={
         "granularity": granularity, "start": end - MAX_CANDLES * granularity, "end": end,
     }, timeout=10)
@@ -102,7 +104,6 @@ def apply_tick(candles: list[Candle], price: float, now: float, granularity: int
         candles[-1] = last._replace(h=max(last.h, price), l=min(last.l, price), c=price)
     else:
         candles.append(Candle(bucket, price, price, price, price, 0.0))
-        del candles[0]
 
 
 def keep_live(fetched: list[Candle], live: list[Candle]) -> list[Candle]:

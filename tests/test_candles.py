@@ -36,13 +36,13 @@ def test_apply_tick_updates_current_candle():
 def test_apply_tick_rolls_over_to_new_candle():
     candles = [Candle(0, 1, 1, 1, 1, 1), Candle(60, 10, 11, 9, 10, 2)]
     apply_tick(candles, 13, now=125, granularity=60)
-    assert candles == [Candle(60, 10, 11, 9, 10, 2), Candle(120, 13, 13, 13, 13, 0)]  # oldest dropped
+    assert candles[1:] == [Candle(60, 10, 11, 9, 10, 2), Candle(120, 13, 13, 13, 13, 0)]
 
 
 def test_apply_tick_rolls_over_across_a_gap():
     candles = [Candle(60, 10, 11, 9, 10, 2)]
     apply_tick(candles, 5, now=3600 * 5 + 30, granularity=3600)
-    assert candles == [Candle(18000, 5, 5, 5, 5, 0)]
+    assert candles[1:] == [Candle(18000, 5, 5, 5, 5, 0)]
 
 
 def test_keep_live_takes_closed_candles_from_the_exchange_and_the_newest_price_from_ticks():

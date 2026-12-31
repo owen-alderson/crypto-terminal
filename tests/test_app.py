@@ -91,7 +91,7 @@ def offline(tmp_path, monkeypatch):
     async def fake_products(client):
         return PRODUCTS
 
-    async def fake_candles(client, symbol, granularity):
+    async def fake_candles(client, symbol, granularity, end=None):
         now = time.time()
         start = now - now % granularity - 9 * granularity
         return [Candle(start + i * granularity, 100.0 + i, 101.0 + i, 99.0 + i, 100.5 + i, 3.0) for i in range(10)]
@@ -354,7 +354,7 @@ async def test_bracket_keys_step_timeframe_and_clamp(offline):
 async def test_zoom_redraws_without_fetching_and_f_cycles_views(offline, monkeypatch):
     fetches = []
 
-    async def many_candles(client, symbol, granularity):
+    async def many_candles(client, symbol, granularity, end=None):
         fetches.append(granularity)
         now = time.time()
         start = now - now % granularity - 299 * granularity
@@ -771,7 +771,7 @@ async def test_c_compares_the_selected_pair_with_the_watchlist(offline, monkeypa
 
     fetched = []
 
-    async def candles(client, symbol, granularity):
+    async def candles(client, symbol, granularity, end=None):
         fetched.append((symbol, granularity))
         rng, price, out = random.Random(granularity), 100.0, []
         for i in range(300):
@@ -867,3 +867,51 @@ async def test_chart_rereads_candles_while_open_and_retries_a_failed_load(offlin
         fail, calls = True, 0
         await pilot.pause(0.4)
         assert calls and len(chart.candles) == 10  # a failed refresh leaves the chart up
+
+
+async def test_vwap_on_1m_candles_covers_the_whole_utc_day(offline, monkeypatch):
+    from types import SimpleNamespace
+
+    from crypto_terminal import widgets
+    from crypto_terminal.indicators import vwap
+
+    now = 20_000 * 86400 + 12 * 3600 + 30  # 12:00:30 UTC: the last 300 candles start at 07:00
+    ends = []
+
+    def minute(t):
+        return Candle(t, 0, 0, 0, 100.0 if t % 86400 < 6 * 3600 else 200.0, 1.0)
+
+    async def candles(client, symbol, granularity, end=None):
+        ends.append(end)
+        first = -(-(end - 300 * 60) // 60) * 60
+        return [minute(t) for t in range(first, end + 1, 60)]
+
+    clock = SimpleNamespace(time=lambda: now, monotonic=time.monotonic)
+    monkeypatch.setattr(app_module, "time", clock)
+    monkeypatch.setattr(widgets, "time", clock)
+    monkeypatch.setattr(app_module, "fetch_candles", candles)
+    app = TerminalApp()
+    async with app.run_test(size=(150, 40)) as pilot:
+        await pilot.pause(0.2)
+        chart = app.query_one(ChartPane)
+        assert len(ends) == 1 and vwap(chart.candles, chart.since)[-1] is None  # not a 5-hour VWAP posing as the day's
+        await type_command(pilot, "ind vwap")
+        midnight = now // 86400 * 86400
+        today = [minute(t) for t in range(midnight, now, 60)]
+        assert vwap(chart.candles, chart.since)[-1] == pytest.approx(vwap(today)[-1])
+        times = [c.t for c in chart.candles]
+        assert times == sorted(set(times)) and chart.since <= midnight
+
+        ends.clear()
+        now += 60
+        app.load_chart(refresh=True)
+        await pilot.pause(0.2)
+        assert len(ends) == 1  # the rest of the day is already here
+        today.append(minute(now // 60 * 60))
+        assert vwap(chart.candles, chart.since)[-1] == pytest.approx(vwap(today)[-1])
+
+        now += 6 * 3600  # asleep for 6 hours: the kept candles no longer reach the new ones
+        app.load_chart(refresh=True)
+        await pilot.pause(0.2)
+        times = [c.t for c in chart.candles]
+        assert {b - a for a, b in zip(times, times[1:])} == {60} and chart.since <= midnight

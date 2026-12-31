@@ -18,7 +18,8 @@ from .alerts import PERP_KINDS, Alert, Fired, Watcher, desktop_notify, parse_ale
 from .book import BookFeed
 from .derivs import PERPS, perp_symbol
 from .feed import STALE_AFTER, Feed, Tick
-from .history import GRANULARITIES, SYMBOL_RE, fetch_candles, fetch_products, product_exists, search_products
+from .history import (GRANULARITIES, MAX_CANDLES, SYMBOL_RE, fetch_candles, fetch_products, product_exists,
+                      search_products)
 from .theme import AMBER
 from .venues import VENUES, rate_symbol
 from .widgets import (INDICATORS, ChartPane, CorrelationPane, DepthPane, DerivsPane, PairPicker, PriceTable,
@@ -572,14 +573,21 @@ class TerminalApp(App):
         if not refresh:
             chart.show_message(f"loading {symbol} {label}…")
         try:
-            candles = await fetch_candles(self.http, symbol, granularity)
+            now = int(time.time())
+            candles = await fetch_candles(self.http, symbol, granularity, now)
         except (httpx.HTTPError, ValueError) as e:  # ValueError: a reply that isn't JSON
             if refresh:
                 return
             chart.show_message(f"{symbol} {label}: history unavailable ({type(e).__name__})")
             return
         if candles or not refresh:
-            chart.show(symbol, label, granularity, candles)
+            chart.show(symbol, label, granularity, candles, now - MAX_CANDLES * granularity, now)
+        try:
+            while chart.missing_today():
+                earlier = await fetch_candles(self.http, symbol, granularity, chart.since)
+                chart.prepend(earlier, chart.since - MAX_CANDLES * granularity)
+        except (httpx.HTTPError, ValueError):
+            pass  # VWAP stays hidden until a refresh gets the rest of the day
 
     # ── command bar ──
 
@@ -611,6 +619,7 @@ class TerminalApp(App):
             chart = self.query_one(ChartPane)
             chart.set_indicators(chart.indicators ^ set(arg) if arg else ())  # toggle
             save_indicators(chart.indicators)
+            self.load_chart(refresh=True)  # VWAP may need candles from earlier today
         elif cmd == "alert":
             self.add_alert(arg)
         elif cmd == "alerts":
