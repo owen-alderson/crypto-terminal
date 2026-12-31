@@ -1,6 +1,6 @@
 import httpx
 
-from crypto_terminal.history import Candle, apply_tick, fetch_candles
+from crypto_terminal.history import Candle, apply_tick, fetch_candles, keep_live
 
 
 async def test_fetch_candles_parses_and_skips_malformed_rows():
@@ -43,3 +43,16 @@ def test_apply_tick_rolls_over_across_a_gap():
     candles = [Candle(60, 10, 11, 9, 10, 2)]
     apply_tick(candles, 5, now=3600 * 5 + 30, granularity=3600)
     assert candles == [Candle(18000, 5, 5, 5, 5, 0)]
+
+
+def test_keep_live_takes_closed_candles_from_the_exchange_and_the_newest_price_from_ticks():
+    live = [Candle(0, 1, 1, 1, 1, 0), Candle(60, 5, 9, 5, 8, 0), Candle(120, 8, 8, 7, 7, 0)]
+    fetched = [Candle(0, 1, 2, 1, 1, 4), Candle(60, 5, 7, 4, 6, 3)]  # 120 isn't published yet
+    assert keep_live(fetched, live) == [fetched[0], Candle(60, 5, 9, 4, 8, 3), live[2]]
+    assert keep_live(fetched, []) == fetched
+
+
+def test_keep_live_fills_the_hole_an_outage_left():
+    fetched = [Candle(t, 1, 1, 1, 1, 2) for t in range(0, 600, 60)]
+    live = [fetched[0], Candle(540, 1, 3, 1, 3, 0)]  # nothing arrived between
+    assert keep_live(fetched, live) == [*fetched[:-1], Candle(540, 1, 3, 1, 3, 2)]

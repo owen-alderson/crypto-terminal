@@ -836,3 +836,34 @@ async def test_a_reply_that_is_not_json_does_not_crash_the_chart_or_correlation(
         assert app.is_running
         assert "history unavailable" in app.query_one(ChartPane).message
         assert "history unavailable" in app.query_one(CorrelationPane).render().plain
+
+
+async def test_chart_rereads_candles_while_open_and_retries_a_failed_load(offline, monkeypatch):
+    import httpx
+
+    good, fail, calls = app_module.fetch_candles, True, 0
+
+    async def candles(client, symbol, granularity, end=None):
+        nonlocal calls
+        calls += 1
+        if fail:
+            raise httpx.ConnectError("offline")
+        return await good(client, symbol, granularity)
+
+    monkeypatch.setattr(app_module, "fetch_candles", candles)
+    monkeypatch.setattr(app_module, "CHART_REFRESH", 0.2)
+    app = TerminalApp()
+    async with app.run_test(size=(150, 40)) as pilot:
+        await pilot.pause(0.1)
+        chart = app.query_one(ChartPane)
+        assert "history unavailable" in chart.message
+        fail = False
+        await pilot.pause(0.4)
+        assert [c.v for c in chart.candles] == [3.0] * 10  # loaded without reselecting the pair
+
+        chart.candles[-2] = chart.candles[-2]._replace(v=0.0)  # as ticks leave a candle: no volume
+        await pilot.pause(0.4)
+        assert chart.candles[-2].v == 3.0
+        fail, calls = True, 0
+        await pilot.pause(0.4)
+        assert calls and len(chart.candles) == 10  # a failed refresh leaves the chart up

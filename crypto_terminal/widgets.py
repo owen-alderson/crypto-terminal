@@ -16,7 +16,7 @@ from .correlation import comovement
 from .book import BookFeed, big_threshold, default_step, flow, group_steps, prints, step_decimals
 from .derivs import PerpFeed
 from .feed import STALE_AFTER, Tick
-from .history import Candle, Product, apply_tick
+from .history import Candle, Product, apply_tick, keep_live
 from .indicators import ema, sma, vwap
 from .theme import AMBER, AXIS, GREEN, RED, VOL_GREEN, VOL_RED
 from .venues import VENUES, VenueFeed, mid, rate_symbol, vs_coinbase
@@ -170,7 +170,8 @@ class ChartPane(Widget):
     def show(self, symbol: str, label: str, granularity: int, candles: list[Candle]):
         if not candles:
             return self.show_message(f"{symbol} {label}: no data")
-        self.symbol, self.granularity, self.candles = symbol, granularity, candles
+        # `self.candles` is empty after show_message, so anything in it is this pair at this timeframe
+        self.symbol, self.granularity, self.candles = symbol, granularity, keep_live(candles, self.candles)
         self.refresh()
 
     def set_indicators(self, names):

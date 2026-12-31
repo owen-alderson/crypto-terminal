@@ -34,6 +34,7 @@ QUERY_RE = re.compile(r"[A-Z0-9]{1,20}")  # coin search: `add sol`, `add solana`
 ZOOMS = (1, 2, 4)  # chart columns per candle
 VIEWS = ("split", "chart", "watchlist")  # `f` cycles through these
 BOOK_MIN_WIDTH = 140  # narrower terminals start with the book hidden so the chart keeps its room (`b` shows it)
+CHART_REFRESH = 15  # seconds between re-reads of the chart's candles: ticks carry no volume, and none arrive in an outage
 BOOK_DELAY = 0.3  # seconds a pair must stay selected before its book (a ~1 MB snapshot) is requested
 
 
@@ -264,6 +265,7 @@ class TerminalApp(App):
         self.sync_perp_alerts()
         self.load_products()
         self.set_interval(1, self.refresh_status)
+        self.set_interval(CHART_REFRESH, lambda: self.load_chart(refresh=True))
         self.refresh_status()
 
     def on_resize(self):
@@ -558,20 +560,26 @@ class TerminalApp(App):
         self.query_one("#bar", Static).update(bar)
 
     @work(exclusive=True, group="chart")
-    async def load_chart(self):
+    async def load_chart(self, refresh: bool = False):
+        """`refresh` re-reads the pair already on screen, and leaves its candles up if that fails."""
         # exclusive: a newer selection cancels this fetch, so a slow reply can't draw the wrong pair
         chart = self.query_one(ChartPane)
         if self.selected not in self.symbols:
             chart.show_message("watchlist empty: press / then `add BTC-USD`")
             return
         symbol, (label, granularity) = self.selected, GRANULARITIES[self.timeframe]
-        chart.show_message(f"loading {symbol} {label}…")
+        refresh = refresh and bool(chart.candles)  # nothing drawn (the last load failed): a full load
+        if not refresh:
+            chart.show_message(f"loading {symbol} {label}…")
         try:
             candles = await fetch_candles(self.http, symbol, granularity)
         except (httpx.HTTPError, ValueError) as e:  # ValueError: a reply that isn't JSON
+            if refresh:
+                return
             chart.show_message(f"{symbol} {label}: history unavailable ({type(e).__name__})")
             return
-        chart.show(symbol, label, granularity, candles)
+        if candles or not refresh:
+            chart.show(symbol, label, granularity, candles)
 
     # ── command bar ──
 

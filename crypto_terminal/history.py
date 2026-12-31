@@ -105,6 +105,18 @@ def apply_tick(candles: list[Candle], price: float, now: float, granularity: int
         del candles[0]
 
 
+def keep_live(fetched: list[Candle], live: list[Candle]) -> list[Candle]:
+    """`fetched` candles plus what ticks have added since: the open candle's latest price, and any candle newer than
+    Coinbase has published. Closed candles come from `fetched`, which has their volume and every trade's price."""
+    last, out = fetched[-1], list(fetched)
+    for c in live:
+        if c.t == last.t:
+            out[-1] = last._replace(h=max(last.h, c.h), l=min(last.l, c.l), c=c.c)
+        elif c.t > last.t:
+            out.append(c)
+    return out
+
+
 async def product_exists(client: httpx.AsyncClient, symbol: str) -> bool:
     resp = await client.get(f"{REST_BASE}/products/{symbol}", timeout=10)
     if resp.status_code in (400, 404):
