@@ -15,7 +15,7 @@ import httpx
 
 from .book import OrderBook, decimals, default_step, group_steps, step_decimals
 from .derivs import OI_WINDOW, PERPS, perp_symbol
-from .feed import parse_tick
+from .feed import BLOCKED, parse_tick
 from .history import REST_BASE, SYMBOL_RE, product_exists
 from .venues import VENUES, mid, rate_symbol, vs_coinbase
 
@@ -111,7 +111,7 @@ async def streaming(feeds, ready, timeout: float = SETTLE):
 def status(feed, has_data, timeout: float) -> str:
     if has_data:
         return "live"
-    if feed.status.startswith(("not listed", "no USDT perp")):  # the exchange said so: not a timeout
+    if feed.status.startswith(("not listed", "no USDT perp", BLOCKED)):  # the exchange said so: not a timeout
         return feed.status
     return f"no data within {timeout:g}s" + (f" ({feed.status})" if feed.status != "live" else "")
 
@@ -124,7 +124,7 @@ async def venues(client: httpx.AsyncClient, symbol: str, timeout: float = SETTLE
         raise LookupError(f"unknown pair: {symbol}")
     feeds = [venue(symbol) for venue in VENUES]
     rate_pair = rate_symbol(symbol)
-    async with streaming(feeds, lambda f: f.bid and f.ask, timeout):
+    async with streaming(feeds, lambda f: f.bid and f.ask or f.status == BLOCKED, timeout):
         # the venues are still streaming: their quotes below are read the moment Coinbase's arrive
         here, *rate = await asyncio.gather(*(price(client, s) for s in (symbol, rate_pair) if s))
         usdt = mid(rate[0]["bid"], rate[0]["ask"]) if rate else None
@@ -148,13 +148,18 @@ async def perps(symbol: str, timeout: float = SETTLE) -> dict:
     """Funding, premium and open interest of the pair's USDT perpetual future on Binance and Bybit."""
     symbol = pair(symbol)
     feeds = [perp(symbol) for perp in PERPS]
-    async with streaming(feeds, lambda f: f.funding is not None and f.oi is not None, timeout):
+
+    def answered(f):
+        return f.funding is not None and (f.oi is not None or f.oi_blocked) or f.status == BLOCKED
+
+    async with streaming(feeds, answered, timeout):
         pass
     return {
         "symbol": symbol, "perp": perp_symbol(symbol) or None,
         "venues": [{"exchange": f.NAME, "funding_pct": None if f.funding is None else f.funding * 100,
                     "next_funding": iso(f.next_funding), "interval_h": f.interval, "mark": f.mark, "index": f.index,
                     "premium_bp": f.premium, "open_interest": f.oi,
+                    "open_interest_status": "live" if f.oi is not None else BLOCKED if f.oi_blocked else "unknown",
                     "status": status(f, f.funding is not None, timeout)}
                    for f in feeds],
         "note": ("perp prices are not spot. funding_pct: the rate due at next_funding as it stands now (positive = "

@@ -28,7 +28,7 @@ from typing import Callable
 
 import httpx
 
-from .feed import Feed, Unlisted
+from .feed import BLOCKED, Feed, Unlisted
 from .venues import SILENCE, positive
 
 OI_EVERY = 60  # seconds between open-interest samples (Binance is polled this often)
@@ -83,6 +83,7 @@ class PerpFeed(Feed):
         self.status = "connecting"
         self.funding = self.next_funding = self.interval = None  # rate (0.0001 = 0.01%), epoch seconds, hours
         self.mark = self.index = self.oi = None
+        self.oi_blocked = False  # Binance's REST API, the source of its open interest, refuses some countries
         self.oi_samples: deque = deque()  # (monotonic time, open interest), one a minute
         self.liqs: deque = deque(maxlen=LIQ_KEEP)  # newest first
         super().__init__([self.pair], lambda tick: None, self._status, url=url or self.URL, reconnect_after=SILENCE)
@@ -173,6 +174,7 @@ class BinancePerp(PerpFeed):
         response = await client.get(f"{self.REST}/openInterest", params={"symbol": self.pair}, timeout=10)
         if response.status_code == 400 and response.json().get("code") == -1121:  # "Invalid symbol."
             raise Unlisted(self.pair)
+        self.oi_blocked = response.status_code == 451
         response.raise_for_status()
         self.add_oi(positive(response.json()["openInterest"]))
 

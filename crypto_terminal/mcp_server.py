@@ -24,6 +24,7 @@ steps (asks round up, bids round down). `venues` compares the pair on Kraken, Bi
 USDT venues are converted to USD at Coinbase's USDT-USD price first, so read `vs_coinbase_bp`, not the raw prices.
 `perps` is the USDT perpetual future on Binance and Bybit: funding, premium, open interest. Perp prices are not spot;
 say so when quoting them. A venue whose status isn't "live" has no number: report that, never fill it in.
+"blocked in your region" means the exchange refuses the user's country, not that anything is broken.
 
 Alerts fire only while the terminal is open with the pair on its watchlist, or while `crypto-terminal watch` runs;
 `set_alert` says which applies. Alert syntax: """ + USAGE.removeprefix("usage: ")

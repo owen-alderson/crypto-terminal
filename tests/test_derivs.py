@@ -163,3 +163,15 @@ def test_fmt_amount(value, text):
 
 def test_fmt_until():
     assert (fmt_until(5532), fmt_until(75), fmt_until(-3)) == ("1h32m", "1m15s", "0m00s")
+
+
+async def test_blocked_open_interest_is_told_apart_from_unknown():
+    feed, code = BinancePerp("BTC-USD"), 451
+    async with httpx.AsyncClient(transport=httpx.MockTransport(
+            lambda request: httpx.Response(code, json={"openInterest": "5"}))) as client:
+        with pytest.raises(httpx.HTTPStatusError):
+            await feed.poll_oi(client)
+        assert feed.oi_blocked and feed.oi is None
+        code = 200
+        await feed.poll_oi(client)
+        assert not feed.oi_blocked and feed.oi == 5

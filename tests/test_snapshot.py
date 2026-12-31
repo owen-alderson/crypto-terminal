@@ -8,6 +8,7 @@ import pytest
 
 from crypto_terminal import snapshot
 from crypto_terminal.derivs import PerpFeed
+from crypto_terminal.feed import BLOCKED
 from crypto_terminal.venues import VenueFeed
 
 TICKERS = {  # captured shapes, trimmed
@@ -154,6 +155,7 @@ async def test_venues_converts_usdt_and_says_who_did_not_answer(monkeypatch):
         fake_venue("Binance", True, 81370.0, 81370.2),  # USDT, at USDT-USD 0.99875
         fake_venue("Bybit", True, status="not listed (BTCUSDT)"),
         fake_venue("OKX", True, status="reconnecting in 1s (timeout)"),
+        fake_venue("Blocked", True, status=BLOCKED),
         fake_venue("Quiet", True)))  # live but no quote
     async with client() as c:
         got = await snapshot.venues(c, "BTC-USD", timeout=0.2)
@@ -164,6 +166,7 @@ async def test_venues_converts_usdt_and_says_who_did_not_answer(monkeypatch):
     assert rows["Binance"]["vs_coinbase_bp"] == pytest.approx((81370.1 * 0.99875 - 81266.215) / 81266.215 * 1e4)
     assert rows["Bybit"]["status"] == "not listed (BTCUSDT)" and rows["Bybit"]["vs_coinbase_bp"] is None
     assert rows["OKX"]["status"] == "no data within 0.2s (reconnecting in 1s (timeout))"
+    assert rows["Blocked"]["status"] == "blocked in your region"
     assert rows["Quiet"]["status"] == "no data within 0.2s" and rows["Quiet"]["bid"] is None
     async with client() as c:
         with pytest.raises(LookupError, match="unknown pair"):
@@ -219,3 +222,21 @@ async def test_venue_quotes_are_from_the_moment_coinbase_answers(monkeypatch):
     async with httpx.AsyncClient(transport=httpx.MockTransport(slow)) as c:
         got = await snapshot.venues(c, "BTC-USD", timeout=1)
     assert got["venues"][0]["bid"] == 81266.0  # not the quote from when the venues first answered
+
+
+async def test_blocked_exchanges_are_not_waited_for(monkeypatch):
+    class NoOpenInterest(fake_perp("Binance", 0.0001)):
+        def __init__(self, symbol):
+            super().__init__(symbol)
+            self.oi_blocked = True
+
+    monkeypatch.setattr(snapshot, "VENUES", (fake_venue("Kraken", False, 81270.0, 81270.2),
+                                             fake_venue("Binance", True, status=BLOCKED)))
+    monkeypatch.setattr(snapshot, "PERPS", (NoOpenInterest,))
+    start = time.monotonic()
+    async with client() as c:
+        await snapshot.venues(c, "BTC-USD", timeout=5)
+    got = await snapshot.perps("BTC-USD", timeout=5)
+    assert time.monotonic() - start < 2
+    assert got["venues"][0]["status"] == "live"  # the funding rate streams from a host that isn't blocked
+    assert got["venues"][0]["open_interest_status"] == "blocked in your region"

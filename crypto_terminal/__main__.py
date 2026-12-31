@@ -76,7 +76,8 @@ def show_perps(p: dict) -> str:
             continue
         interval = f" every {row['interval_h']}h" if row["interval_h"] else ""
         coin = p["symbol"].partition("-")[0]
-        oi = f"OI {exact(row['open_interest'])} {coin}" if row["open_interest"] is not None else "OI unknown"
+        oi = (f"OI {exact(row['open_interest'])} {coin}" if row["open_interest"] is not None
+              else f"OI {row['open_interest_status']}")
         lines.append(f"  {row['exchange']:<8} funding {row['funding_pct']:+.4f}% (next {row['next_funding']}{interval})"
                      f" · premium {signed_bp(row['premium_bp'])} · {oi}")
     return "\n".join(lines)

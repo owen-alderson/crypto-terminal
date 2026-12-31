@@ -456,7 +456,8 @@ class DerivsPane(Widget):
             row("funding", funding, colours),
             row("premium bp", [fmt_signed_bp(f.premium) if ok and f.premium is not None else "—"
                                for f, ok in zip(self.feeds, live)]),
-            row(f"OI {self.symbol.partition('-')[0]}", [fmt_amount(f.oi) if f.oi is not None else "—" for f in self.feeds]),
+            row(f"OI {self.symbol.partition('-')[0]}",
+                [fmt_amount(f.oi) if f.oi is not None else "blocked" if f.oi_blocked else "—" for f in self.feeds]),
             row("OI Δ15m", [f"{c:+.2f}%" if (c := f.oi_change(now)) is not None else "—" for f in self.feeds]),
             row("next fund", [fmt_until(f.next_funding - wall) if ok else "—" for f, ok in zip(self.feeds, live)]),
             row("interval", [f"{f.interval}h" if ok and f.interval else "—" for f, ok in zip(self.feeds, live)]),

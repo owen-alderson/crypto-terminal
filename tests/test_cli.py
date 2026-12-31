@@ -46,7 +46,8 @@ def stubbed(monkeypatch):
     async def perps(symbol):
         return {"symbol": symbol, "perp": "BTCUSDT", "note": "", "venues": [
             {"exchange": "Binance", "funding_pct": 0.01, "next_funding": "2026-10-18T00:00:00+00:00", "interval_h": 8,
-             "mark": 1.0, "index": 1.0, "premium_bp": -4.4, "open_interest": 94138.6, "status": "live"},
+             "mark": 1.0, "index": 1.0, "premium_bp": -4.4, "open_interest": 94138.6, "open_interest_status": "live",
+             "status": "live"},
             {"exchange": "Bybit", "funding_pct": None, "next_funding": None, "interval_h": None, "mark": None,
              "index": None, "premium_bp": None, "open_interest": None, "status": "not listed (BTCUSDT)"}]}
 
