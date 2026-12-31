@@ -75,7 +75,7 @@ def search_products(products: list[Product], query: str) -> list[Product]:
 
 
 async def fetch_candles(client: httpx.AsyncClient, symbol: str, granularity: int) -> list[Candle]:
-    """Return the last MAX_CANDLES candles, oldest first. Raises httpx.HTTPError on network/HTTP failure."""
+    """Return the last MAX_CANDLES candles, oldest first. Raises httpx.HTTPError / ValueError (not JSON)."""
     end = int(time.time())
     resp = await client.get(f"{REST_BASE}/products/{symbol}/candles", params={
         "granularity": granularity, "start": end - MAX_CANDLES * granularity, "end": end,

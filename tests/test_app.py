@@ -822,3 +822,17 @@ async def test_open_panes_can_squeeze_the_trade_tape_to_nothing(offline):
         await pilot.press("d")
         await pilot.pause(0.5)  # a redraw of the squeezed pane
         assert app.is_running and app.query_one(DepthPane).size.height == 4
+
+
+async def test_a_reply_that_is_not_json_does_not_crash_the_chart_or_correlation(offline, monkeypatch):
+    async def html(client, symbol, granularity, end=None):
+        return json.loads("<html>")
+
+    monkeypatch.setattr(app_module, "fetch_candles", html)
+    app = TerminalApp()
+    async with app.run_test(size=(150, 50)) as pilot:
+        await pilot.press("c")
+        await pilot.pause(0.3)
+        assert app.is_running
+        assert "history unavailable" in app.query_one(ChartPane).message
+        assert "history unavailable" in app.query_one(CorrelationPane).render().plain

@@ -544,7 +544,7 @@ class TerminalApp(App):
         for symbol in symbols:  # one at a time: a long watchlist stays well inside Coinbase's rate limit
             try:
                 pane.candles[symbol] = await fetch_candles(self.http, symbol, granularity)
-            except httpx.HTTPError:
+            except (httpx.HTTPError, ValueError):  # ValueError: a reply that isn't JSON
                 pass  # the pane says "history unavailable" for this pair
             pane.refresh()
         pane.loading, pane.fetched_at = False, time.time()
@@ -568,7 +568,7 @@ class TerminalApp(App):
         chart.show_message(f"loading {symbol} {label}…")
         try:
             candles = await fetch_candles(self.http, symbol, granularity)
-        except httpx.HTTPError as e:
+        except (httpx.HTTPError, ValueError) as e:  # ValueError: a reply that isn't JSON
             chart.show_message(f"{symbol} {label}: history unavailable ({type(e).__name__})")
             return
         chart.show(symbol, label, granularity, candles)
