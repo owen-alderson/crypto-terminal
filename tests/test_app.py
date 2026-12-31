@@ -589,13 +589,13 @@ async def test_alert_changes_from_another_process_are_picked_up_and_a_running_wa
         assert app.alerts == [app_module.Alert("BTC-USD", ">", 100)]
         assert app.query_one(PriceTable).get_cell("BTC-USD", "sym").plain == "BTC-USD 🔔"
 
-        (offline.parent / "watch.pid").write_text(str(os.getpid()), encoding="utf-8")  # `crypto-terminal watch` is running
+        lock = app_module.lock_watch()  # `crypto-terminal watch` is running
         await pilot.pause(1.2)
         assert f"alerts checked by watch (pid {os.getpid()})" in str(app.query_one("#status").render())
         FakeFeed.instances[-1].on_tick(Tick("BTC-USD", 101.0, 90.0))
         assert DESKTOP == [] and len(app.alerts) == 1  # watch fires it, not the terminal too
 
-        (offline.parent / "watch.pid").write_text("999999999", encoding="utf-8")  # watch crashed: a stale pid file doesn't count
+        lock.close()  # watch crashed: its pid file is still there
         await pilot.pause(1.2)
         FakeFeed.instances[-1].on_tick(Tick("BTC-USD", 101.0, 90.0))
         assert DESKTOP == ["BTC-USD > 100.00 · now 101.00"] and app.alerts == []
@@ -753,12 +753,13 @@ async def test_funding_and_liq_alerts_open_perp_feeds_only_for_their_pairs(offli
 
         await type_command(pilot, "alert ETH-USD liq 100k")
         await pilot.pause()
-        (offline.parent / "watch.pid").write_text(str(os.getpid()), encoding="utf-8")  # a running watch checks them instead
+        lock = app_module.lock_watch()  # a running watch checks them instead
         await pilot.pause(1.2)
         PERP_FEEDS[-1].handle({"topic": "allLiquidation.ETHUSDT", "type": "snapshot",
                                "data": [{"T": 1792074622444, "s": "ETHUSDT", "S": "Buy", "v": "50", "p": "2358.95"}]})
         await pilot.pause()
         assert len(DESKTOP) == 2
+    lock.close()
 
 
 BINANCE_FUNDING = {"e": "markPriceUpdate", "E": 1792074305000, "s": "ETHUSDT", "p": "2366.1", "i": "2366.5",

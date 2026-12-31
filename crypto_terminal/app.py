@@ -7,6 +7,11 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+try:
+    import fcntl
+except ImportError:  # Windows, where `watch` can't run
+    fcntl = None
+
 import httpx
 from rich.text import Text
 from textual import work
@@ -29,7 +34,7 @@ CONFIG_DIR = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") 
 WATCHLIST_FILE = CONFIG_DIR / "watchlist.json"
 CONFIG_FILE = CONFIG_DIR / "config.json"
 ALERTS_FILE = CONFIG_DIR / "alerts.json"
-WATCH_PID_FILE = CONFIG_DIR / "watch.pid"  # present while `crypto-terminal watch` runs
+WATCH_PID_FILE = CONFIG_DIR / "watch.pid"  # locked while `crypto-terminal watch` runs
 DEFAULT_WATCHLIST = ["BTC-USD", "ETH-USD", "XRP-USD", "SOL-USD", "ADA-USD"]
 QUERY_RE = re.compile(r"[A-Z0-9]{1,20}")  # coin search: `add sol`, `add solana`
 ZOOMS = (1, 2, 4)  # chart columns per candle
@@ -123,16 +128,35 @@ def alerts_mtime() -> int | None:
         return None
 
 
-def watch_pid() -> int | None:
-    """pid of a running `crypto-terminal watch`, if any (a pid file left by a crash doesn't count)."""
+def lock_watch():
+    """Claim the watch lock; keep the returned file open to hold it. None if another `watch` has it.
+    The system frees the lock when the process ends, however it ends, so a crash never leaves it taken."""
+    WATCH_PID_FILE.parent.mkdir(parents=True, exist_ok=True)
+    file = WATCH_PID_FILE.open("a+", encoding="utf-8")
     try:
-        pid = int(WATCH_PID_FILE.read_text(encoding="utf-8"))
-        os.kill(pid, 0)
-    except PermissionError:
-        return pid  # alive, owned by another user
-    except (OSError, ValueError):
+        fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        file.close()
         return None
-    return pid
+    file.truncate(0)
+    file.write(str(os.getpid()))
+    file.flush()
+    return file
+
+
+def watch_pid() -> int | None:
+    """pid of a running `crypto-terminal watch`, if any."""
+    if fcntl is None:
+        return None
+    try:
+        with WATCH_PID_FILE.open(encoding="utf-8") as file:
+            try:
+                fcntl.flock(file, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return int(file.read())
+    except (OSError, ValueError):
+        pass
+    return None  # no file, or nobody holds its lock
 
 
 def parse_command(text: str) -> tuple[str, str | list[str] | Alert | int | None]:

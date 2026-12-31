@@ -6,7 +6,6 @@ Fired alerts print to stdout (one line each, so `watch >> alerts.log` keeps a hi
 """
 
 import asyncio
-import os
 import sys
 from datetime import datetime, timezone
 
@@ -32,12 +31,16 @@ def summary(watcher: Watcher, push_url: str | None) -> str:
 
 async def watch(out=lambda line: print(line, flush=True),  # flushed: `>> alerts.log` loses nothing
                 err=lambda line: print(line, file=sys.stderr, flush=True)) -> int:
-    if pid := config.watch_pid():
-        err(f"already running (pid {pid})")
+    for _ in range(10):  # a terminal checking for a running watch holds the lock for an instant
+        if lock := config.lock_watch():
+            break
+        if pid := config.watch_pid():
+            err(f"already running (pid {pid})")
+            return 1
+        await asyncio.sleep(0.05)
+    else:
+        err(f"could not lock {config.WATCH_PID_FILE}")
         return 1
-    pid_file = config.WATCH_PID_FILE
-    pid_file.parent.mkdir(parents=True, exist_ok=True)
-    pid_file.write_text(str(os.getpid()), encoding="utf-8")
     watcher = Watcher(config.load_alerts())
     seen, push_url = config.alerts_mtime(), config.load_push()
     feed_task, feed_key, sends = None, None, set()
@@ -98,5 +101,4 @@ async def watch(out=lambda line: print(line, flush=True),  # flushed: `>> alerts
         finally:
             if feed_task:
                 feed_task.cancel()
-            if config.watch_pid() == os.getpid():
-                pid_file.unlink(missing_ok=True)
+            lock.close()  # frees it; the file stays, as deleting it could free a new watch's lock
