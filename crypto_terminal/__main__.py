@@ -114,8 +114,20 @@ def run_watch():
         sys.exit(0)
 
 
+class Version(argparse.Action):
+    """Looked up only when asked for: a source checkout that isn't installed has no version to find."""
+    def __call__(self, parser, *_):
+        from importlib.metadata import PackageNotFoundError, version
+        try:
+            print(f"crypto-terminal {version('crypto-terminal')}")
+        except PackageNotFoundError:
+            print("crypto-terminal (source checkout, not installed)")
+        parser.exit()
+
+
 def parser() -> argparse.ArgumentParser:
     top = argparse.ArgumentParser(prog="crypto-terminal", description="With no command: the terminal.")
+    top.add_argument("--version", action=Version, nargs=0, help="show the version and exit")
     sub = top.add_subparsers(dest="command", metavar="command")
     sub.add_parser("watch", help="check alerts with no screen")
     as_json = argparse.ArgumentParser(add_help=False)
