@@ -308,6 +308,8 @@ class DepthPane(Widget):
         recent = prints(trades)
         big = big_threshold(recent)
         shown = recent[:max(0, rows - 2)]
+        if not shown:  # the panes above left no room for trades
+            return lines
         dp = max(t.dp for t in shown)
         count_w = max(3, *(len(f" ×{t.count}") for t in shown))  # ×295 must never be cut to ×29
         price_w = (width - 10 - count_w) // 2

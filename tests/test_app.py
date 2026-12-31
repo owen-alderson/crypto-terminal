@@ -811,3 +811,14 @@ async def test_c_compares_the_selected_pair_with_the_watchlist(offline, monkeypa
         await pilot.press("c")
         await pilot.pause()
         assert not pane.display and not [w for w in app.workers if w.group == "correlation" and w.is_running]
+
+
+async def test_open_panes_can_squeeze_the_trade_tape_to_nothing(offline):
+    app = TerminalApp()
+    async with app.run_test(size=(150, 24)) as pilot:  # perps take 18 of the 22 rows
+        await pilot.pause(0.2)
+        feed = FakeBookFeed.instances[-1]
+        feed.add_trade(Trade(1, "17:00:00", 100.0, 1.0, True, 2))
+        await pilot.press("d")
+        await pilot.pause(0.5)  # a redraw of the squeezed pane
+        assert app.is_running and app.query_one(DepthPane).size.height == 4
