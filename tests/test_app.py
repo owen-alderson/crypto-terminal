@@ -916,3 +916,17 @@ async def test_vwap_on_1m_candles_covers_the_whole_utc_day(offline, monkeypatch)
         await pilot.pause(0.2)
         times = [c.t for c in chart.candles]
         assert {b - a for a, b in zip(times, times[1:])} == {60} and chart.since <= midnight
+
+
+async def test_removing_a_pair_says_its_alerts_stop_being_checked(offline):
+    app_module.save_alerts([app_module.Alert("ADA-USD", ">", 2), app_module.Alert("BTC-USD", "spread", 5)])
+    app = TerminalApp()
+    async with app.run_test(size=(150, 40)) as pilot:
+        await pilot.pause()
+        await type_command(pilot, "rm SOL-USD")  # no alerts: nothing to say
+        assert not app._notifications
+        await type_command(pilot, "rm ADA-USD")
+        assert "ADA-USD still has alerts" in [n.message for n in app._notifications][-1]
+        await type_command(pilot, "alerts")
+        assert [n.message for n in app._notifications][-1] == (
+            "1. ADA-USD > 2.0000 (not checked: off the watchlist)\n2. BTC-USD spread > 5 bp ↻")

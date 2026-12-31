@@ -663,6 +663,9 @@ class TerminalApp(App):
         else:
             self.symbols.remove(arg)
             self.watchlist_changed()
+            if any(a.symbol == arg for a in self.alerts) and not self.watch:
+                self.notify(f"{arg} still has alerts, which won't be checked while it's off the watchlist "
+                            "(`alerts` lists them, `unalert N` removes one)", severity="warning", markup=False)
 
     @work(group="commands")
     async def add_symbol(self, symbol: str):
@@ -693,10 +696,12 @@ class TerminalApp(App):
             self.push_screen(PairPicker(query, matches), lambda symbol: symbol and self.add_symbol(symbol))
 
     def describe(self, alert: Alert) -> str:
+        unchecked = "" if alert.symbol in self.symbols or self.watch else " (not checked: off the watchlist)"
         if not alert.repeats:
-            return str(alert)
+            return f"{alert}{unchecked}"
         warming = self.watcher.warming(alert)
-        return f"{alert} ↻" + (f" (warming up: {math.ceil(warming / 60)}m of trades to go)" if warming > 0 else "")
+        warmup = f" (warming up: {math.ceil(warming / 60)}m of trades to go)" if warming > 0 else ""
+        return f"{alert} ↻{unchecked}{warmup}"
 
     def set_push(self, url: str | None):
         if url is None:
