@@ -16,8 +16,8 @@ from .correlation import comovement
 from .book import BookFeed, big_threshold, default_step, flow, group_steps, prints, step_decimals
 from .derivs import PerpFeed
 from .feed import STALE_AFTER, Tick
-from .history import Candle, Product, apply_tick
-from .indicators import ema, sma, vwap
+from .history import Candle, Product, apply_tick, keep_live
+from .indicators import DAY, ema, sma, vwap
 from .theme import AMBER, AXIS, GREEN, RED, VOL_GREEN, VOL_RED
 from .venues import VENUES, VenueFeed, mid, rate_symbol, vs_coinbase
 
@@ -29,10 +29,10 @@ UP, DOWN = GREEN, RED
 REDRAW_EVERY = 0.25  # live candle redraws at most four times a second
 SIZE_DP = 8  # Coinbase quotes sizes to at most 8 decimals
 
-# name -> (legend, colour, series over all candles); RSI gets its own panel
+# name -> (legend, colour, series over all candles, given when they start); RSI gets its own panel
 OVERLAYS = {
-    "sma20": ("SMA 20", "#FFD600", lambda candles: sma([c.c for c in candles], 20)),
-    "ema50": ("EMA 50", "#00B8D4", lambda candles: ema([c.c for c in candles], 50)),
+    "sma20": ("SMA 20", "#FFD600", lambda candles, since: sma([c.c for c in candles], 20)),
+    "ema50": ("EMA 50", "#00B8D4", lambda candles, since: ema([c.c for c in candles], 50)),
     "vwap": ("VWAP", "#D500F9", vwap),
 }
 INDICATORS = (*OVERLAYS, "rsi")
@@ -160,6 +160,7 @@ class ChartPane(Widget):
 
     def on_mount(self):
         self.symbol, self.candles, self.indicators, self._dirty, self.slot = None, [], set(), False, 2
+        self.since = self.synced = 0  # when the candles start; when they were last read from Coinbase
         self.set_interval(REDRAW_EVERY, self._redraw_if_dirty)
         self.show_message("select a pair")
 
@@ -167,11 +168,28 @@ class ChartPane(Widget):
         self.candles, self.message = [], text  # stop live updates until the next `show`
         self.refresh()
 
-    def show(self, symbol: str, label: str, granularity: int, candles: list[Candle]):
+    def show(self, symbol: str, label: str, granularity: int, candles: list[Candle], start: float, end: float):
+        """`candles`: everything from `start` to `end`. Candles already here from earlier today are kept for VWAP."""
         if not candles:
             return self.show_message(f"{symbol} {label}: no data")
-        self.symbol, self.granularity, self.candles = symbol, granularity, candles
+        # `self.candles` is empty after show_message, so anything in it is this pair at this timeframe
+        midnight = end // DAY * DAY
+        earlier = []
+        if self.candles and self.synced >= start > midnight:  # no hole between them and the new ones
+            earlier = [c for c in self.candles if midnight <= c.t < start]
+        self.since = max(self.since, midnight) if earlier else start
+        self.symbol, self.granularity, self.synced = symbol, granularity, end
+        self.candles = earlier + keep_live(candles, self.candles)
         self.refresh()
+
+    def missing_today(self) -> bool:
+        """VWAP counts from midnight UTC, further back than one request reaches on 1m candles after 05:00."""
+        return bool(self.candles) and "vwap" in self.indicators and self.since > self.synced // DAY * DAY
+
+    def prepend(self, candles: list[Candle], start: float):
+        self.candles = [c for c in candles if c.t < self.candles[0].t] + self.candles
+        self.since = start
+        self._dirty = True
 
     def set_indicators(self, names):
         self.indicators = set(names)
@@ -191,7 +209,7 @@ class ChartPane(Widget):
         if not self.candles:
             return Text(self.message)
         # indicators see the full history, not just the candles in view
-        overlays = [(legend, colour, series(self.candles))
+        overlays = [(legend, colour, series(self.candles, self.since))
                     for name, (legend, colour, series) in OVERLAYS.items() if name in self.indicators]
         return Text("\n").join(chart.render(self.candles, self.granularity, self.size.width, self.size.height,
                                             self.slot, overlays, "rsi" in self.indicators))
@@ -308,6 +326,8 @@ class DepthPane(Widget):
         recent = prints(trades)
         big = big_threshold(recent)
         shown = recent[:max(0, rows - 2)]
+        if not shown:  # the panes above left no room for trades
+            return lines
         dp = max(t.dp for t in shown)
         count_w = max(3, *(len(f" ×{t.count}") for t in shown))  # ×295 must never be cut to ×29
         price_w = (width - 10 - count_w) // 2
@@ -436,7 +456,8 @@ class DerivsPane(Widget):
             row("funding", funding, colours),
             row("premium bp", [fmt_signed_bp(f.premium) if ok and f.premium is not None else "—"
                                for f, ok in zip(self.feeds, live)]),
-            row(f"OI {self.symbol.partition('-')[0]}", [fmt_amount(f.oi) if f.oi is not None else "—" for f in self.feeds]),
+            row(f"OI {self.symbol.partition('-')[0]}",
+                [fmt_amount(f.oi) if f.oi is not None else "blocked" if f.oi_blocked else "—" for f in self.feeds]),
             row("OI Δ15m", [f"{c:+.2f}%" if (c := f.oi_change(now)) is not None else "—" for f in self.feeds]),
             row("next fund", [fmt_until(f.next_funding - wall) if ok else "—" for f, ok in zip(self.feeds, live)]),
             row("interval", [f"{f.interval}h" if ok and f.interval else "—" for f, ok in zip(self.feeds, live)]),

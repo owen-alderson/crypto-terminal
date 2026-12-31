@@ -49,7 +49,7 @@ async def test_watch_fires_saves_reloads_and_cleans_up(setup):
     out, err = [], []
     task = asyncio.create_task(watch(out.append, err.append))
     await asyncio.sleep(0.1)
-    assert int((tmp_path / "watch.pid").read_text(encoding="utf-8")) == os.getpid()
+    assert app_module.watch_pid() == os.getpid()
     assert err[0] == "watching 2 alerts on 2 pairs · push https://ntfy.sh/my-topic · Ctrl-C stops"
     feed = FakeFeed.instances[-1]
     assert feed.symbols == ["BTC-USD", "ETH-USD"] and feed.trade_symbols == ["ETH-USD"]
@@ -67,7 +67,7 @@ async def test_watch_fires_saves_reloads_and_cleans_up(setup):
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
-    assert not (tmp_path / "watch.pid").exists()
+    assert app_module.watch_pid() is None
 
 
 async def test_watch_one_shot_fire_keeps_alerts_added_just_before_it(setup):
@@ -86,12 +86,24 @@ async def test_watch_one_shot_fire_keeps_alerts_added_just_before_it(setup):
 
 
 async def test_only_one_watch_at_a_time(setup):
-    tmp_path, _, _ = setup
-    (tmp_path / "watch.pid").write_text(str(os.getpid()), encoding="utf-8")  # a live process
+    lock = app_module.lock_watch()
     err = []
     assert await watch(err=err.append) == 1
     assert err == [f"already running (pid {os.getpid()})"]
-    assert (tmp_path / "watch.pid").read_text(encoding="utf-8") == str(os.getpid())  # left alone
+    assert app_module.watch_pid() == os.getpid()  # left alone
+    lock.close()
+
+
+async def test_a_pid_left_by_a_crash_never_counts_even_when_reused(setup):
+    tmp_path, _, _ = setup
+    (tmp_path / "watch.pid").write_text(str(os.getppid()), encoding="utf-8")  # now some other live process
+    assert app_module.watch_pid() is None
+    task = asyncio.create_task(watch(err=lambda line: None))
+    await asyncio.sleep(0.1)
+    assert app_module.watch_pid() == os.getpid()  # started, and replaced the old pid
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
 
 
 async def test_watch_with_no_alerts_says_how_to_add_them(setup):

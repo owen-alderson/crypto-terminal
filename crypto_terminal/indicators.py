@@ -33,12 +33,13 @@ def rsi(closes: list[float], n: int = 14) -> list[float | None]:
     return out
 
 
-def vwap(candles) -> list[float | None]:
-    """Volume-weighted typical price over candles (t, h, l, c, v), reset at each UTC day boundary."""
+def vwap(candles, since: float = 0) -> list[float | None]:
+    """Volume-weighted typical price over candles (t, h, l, c, v), reset at each UTC day boundary.
+    `since`: when the history starts. A day already under way by then gets None: part of a day isn't its VWAP."""
     out, day, pv, vol = [], None, 0.0, 0.0
     for c in candles:
         if c.t // DAY != day:
             day, pv, vol = c.t // DAY, 0.0, 0.0
         pv, vol = pv + (c.h + c.l + c.c) / 3 * c.v, vol + c.v
-        out.append(pv / vol if vol else None)
+        out.append(pv / vol if vol and day * DAY >= since else None)
     return out

@@ -6,7 +6,7 @@ import json
 
 from websockets.asyncio.server import serve
 
-from crypto_terminal.feed import Feed
+from crypto_terminal.feed import BLOCKED, MAX_BACKOFF, Feed
 
 TICK = {"type": "ticker", "product_id": "BTC-USD", "price": "100", "open_24h": "90"}
 
@@ -127,3 +127,15 @@ async def test_cancel_stops_the_feed_even_when_a_frame_lands_in_the_same_loop_pa
     task.cancel()  # ...in the same pass as the cancel
     done, _ = await asyncio.wait({task}, timeout=1)
     assert done and task.cancelled()
+
+
+async def test_a_regional_block_is_named_and_retried_slowly():
+    statuses = []
+    async with serve(lambda ws: None, "127.0.0.1", 0,
+                     process_request=lambda connection, request: connection.respond(451, "restricted location")) as server:
+        port = server.sockets[0].getsockname()[1]
+        feed = Feed(["BTC-USD"], lambda t: None, statuses.append, url=f"ws://127.0.0.1:{port}")
+        task = asyncio.create_task(feed.run())
+        await asyncio.sleep(0.3)
+        task.cancel()
+    assert statuses == ["connecting", BLOCKED] and feed.delay == MAX_BACKOFF

@@ -46,7 +46,8 @@ def stubbed(monkeypatch):
     async def perps(symbol):
         return {"symbol": symbol, "perp": "BTCUSDT", "note": "", "venues": [
             {"exchange": "Binance", "funding_pct": 0.01, "next_funding": "2026-10-18T00:00:00+00:00", "interval_h": 8,
-             "mark": 1.0, "index": 1.0, "premium_bp": -4.4, "open_interest": 94138.6, "status": "live"},
+             "mark": 1.0, "index": 1.0, "premium_bp": -4.4, "open_interest": 94138.6, "open_interest_status": "live",
+             "status": "live"},
             {"exchange": "Bybit", "funding_pct": None, "next_funding": None, "interval_h": None, "mark": None,
              "index": None, "premium_bp": None, "open_interest": None, "status": "not listed (BTCUSDT)"}]}
 
@@ -119,3 +120,16 @@ def test_text_shows_every_decimal_and_no_exponents():
     assert "grouped by 0.00000001" in text and "ask 0.00001235  8,826,182,900.5" in text
     assert "bid 0.00001234              0.3" in text and "e-" not in text and "e+" not in text
     assert cli.exact(250.0) == "250" and cli.exact(1.5, 3) == "1.500"
+
+
+def test_version(monkeypatch, capsys):
+    from importlib import metadata
+
+    monkeypatch.setattr(metadata, "version", lambda name: "9.9.9")
+    assert run(monkeypatch, capsys, "--version")[:2] == (0, "crypto-terminal 9.9.9\n")
+
+    def missing(name):
+        raise metadata.PackageNotFoundError(name)
+
+    monkeypatch.setattr(metadata, "version", missing)
+    assert run(monkeypatch, capsys, "--version")[:2] == (0, "crypto-terminal (source checkout, not installed)\n")

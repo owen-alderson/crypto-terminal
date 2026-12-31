@@ -74,9 +74,11 @@ def search_products(products: list[Product], query: str) -> list[Product]:
     return sorted((p for p in products if p.base.startswith(q) or p.name.upper().startswith(q)), key=rank)
 
 
-async def fetch_candles(client: httpx.AsyncClient, symbol: str, granularity: int) -> list[Candle]:
-    """Return the last MAX_CANDLES candles, oldest first. Raises httpx.HTTPError on network/HTTP failure."""
-    end = int(time.time())
+async def fetch_candles(client: httpx.AsyncClient, symbol: str, granularity: int,
+                        end: int | None = None) -> list[Candle]:
+    """Return the MAX_CANDLES candles up to `end` (default: now), oldest first.
+    Raises httpx.HTTPError / ValueError (not JSON)."""
+    end = int(time.time()) if end is None else end
     resp = await client.get(f"{REST_BASE}/products/{symbol}/candles", params={
         "granularity": granularity, "start": end - MAX_CANDLES * granularity, "end": end,
     }, timeout=10)
@@ -102,7 +104,18 @@ def apply_tick(candles: list[Candle], price: float, now: float, granularity: int
         candles[-1] = last._replace(h=max(last.h, price), l=min(last.l, price), c=price)
     else:
         candles.append(Candle(bucket, price, price, price, price, 0.0))
-        del candles[0]
+
+
+def keep_live(fetched: list[Candle], live: list[Candle]) -> list[Candle]:
+    """`fetched` candles plus what ticks have added since: the open candle's latest price, and any candle newer than
+    Coinbase has published. Closed candles come from `fetched`, which has their volume and every trade's price."""
+    last, out = fetched[-1], list(fetched)
+    for c in live:
+        if c.t == last.t:
+            out[-1] = last._replace(h=max(last.h, c.h), l=min(last.l, c.l), c=c.c)
+        elif c.t > last.t:
+            out.append(c)
+    return out
 
 
 async def product_exists(client: httpx.AsyncClient, symbol: str) -> bool:

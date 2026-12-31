@@ -44,3 +44,10 @@ def test_vwap_resets_each_utc_day():
         Candle(day + 60, 0, 4, 1, 1, 4),     # typical 2
     ]
     assert vwap(candles) == [9, 5, None, approx(2)]
+
+
+def test_vwap_is_hidden_for_a_day_the_history_starts_partway_through():
+    day = 86400
+    candles = [Candle(day - 60, 0, 6, 0, 3, 2), Candle(day, 0, 4, 1, 1, 4)]
+    assert vwap(candles, since=day - 60) == [None, 2]
+    assert vwap(candles, since=day) == [None, 2] and vwap(candles, since=day + 1) == [None, None]

@@ -76,7 +76,8 @@ def show_perps(p: dict) -> str:
             continue
         interval = f" every {row['interval_h']}h" if row["interval_h"] else ""
         coin = p["symbol"].partition("-")[0]
-        oi = f"OI {exact(row['open_interest'])} {coin}" if row["open_interest"] is not None else "OI unknown"
+        oi = (f"OI {exact(row['open_interest'])} {coin}" if row["open_interest"] is not None
+              else f"OI {row['open_interest_status']}")
         lines.append(f"  {row['exchange']:<8} funding {row['funding_pct']:+.4f}% (next {row['next_funding']}{interval})"
                      f" · premium {signed_bp(row['premium_bp'])} · {oi}")
     return "\n".join(lines)
@@ -113,8 +114,20 @@ def run_watch():
         sys.exit(0)
 
 
+class Version(argparse.Action):
+    """Looked up only when asked for: a source checkout that isn't installed has no version to find."""
+    def __call__(self, parser, *_):
+        from importlib.metadata import PackageNotFoundError, version
+        try:
+            print(f"crypto-terminal {version('crypto-terminal')}")
+        except PackageNotFoundError:
+            print("crypto-terminal (source checkout, not installed)")
+        parser.exit()
+
+
 def parser() -> argparse.ArgumentParser:
     top = argparse.ArgumentParser(prog="crypto-terminal", description="With no command: the terminal.")
+    top.add_argument("--version", action=Version, nargs=0, help="show the version and exit")
     sub = top.add_subparsers(dest="command", metavar="command")
     sub.add_parser("watch", help="check alerts with no screen")
     as_json = argparse.ArgumentParser(add_help=False)

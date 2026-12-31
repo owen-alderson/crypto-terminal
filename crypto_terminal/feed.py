@@ -12,11 +12,13 @@ from typing import Callable
 
 import certifi
 from websockets.asyncio.client import connect
+from websockets.exceptions import InvalidStatus
 
 FEED_URL = "wss://ws-feed.exchange.coinbase.com"
 RECONNECT_AFTER = 30  # seconds of silence (heartbeats arrive every 1s) before the socket is presumed dead
 MAX_BACKOFF = 30
 STALE_AFTER = 10  # seconds without any frame before data is shown as stale
+BLOCKED = "blocked in your region"  # HTTP 451: the exchange doesn't serve this country (Binance in the US)
 MAX_FRAME = 32 * 2**20  # a BTC-USD order book snapshot is ~1.1 MB, over the websockets default of 1 MiB
 
 # python.org macOS builds ship without a CA bundle; use certifi's so wss:// works everywhere
@@ -131,6 +133,12 @@ class Feed:
             except Unlisted as e:
                 self.on_status(f"not listed ({e})")
                 return
+            except InvalidStatus as e:
+                if e.response.status_code == 451:  # keep trying, slowly: a laptop travels
+                    self.on_status(BLOCKED)
+                    self.delay = MAX_BACKOFF
+                else:
+                    self.on_status(f"reconnecting in {self.delay}s ({e})")
             except Exception as e:  # network errors, closes, timeouts, server errors: all mean reconnect
                 self.on_status(f"reconnecting in {self.delay}s ({str(e) or type(e).__name__})")
             await asyncio.sleep(self.delay + random.uniform(0, self.delay / 4))

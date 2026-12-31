@@ -7,6 +7,11 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+try:
+    import fcntl
+except ImportError:  # Windows, where `watch` can't run
+    fcntl = None
+
 import httpx
 from rich.text import Text
 from textual import work
@@ -18,7 +23,8 @@ from .alerts import PERP_KINDS, Alert, Fired, Watcher, desktop_notify, parse_ale
 from .book import BookFeed
 from .derivs import PERPS, perp_symbol
 from .feed import STALE_AFTER, Feed, Tick
-from .history import GRANULARITIES, SYMBOL_RE, fetch_candles, fetch_products, product_exists, search_products
+from .history import (GRANULARITIES, MAX_CANDLES, SYMBOL_RE, fetch_candles, fetch_products, product_exists,
+                      search_products)
 from .theme import AMBER
 from .venues import VENUES, rate_symbol
 from .widgets import (INDICATORS, ChartPane, CorrelationPane, DepthPane, DerivsPane, PairPicker, PriceTable,
@@ -28,12 +34,13 @@ CONFIG_DIR = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") 
 WATCHLIST_FILE = CONFIG_DIR / "watchlist.json"
 CONFIG_FILE = CONFIG_DIR / "config.json"
 ALERTS_FILE = CONFIG_DIR / "alerts.json"
-WATCH_PID_FILE = CONFIG_DIR / "watch.pid"  # present while `crypto-terminal watch` runs
+WATCH_PID_FILE = CONFIG_DIR / "watch.pid"  # locked while `crypto-terminal watch` runs
 DEFAULT_WATCHLIST = ["BTC-USD", "ETH-USD", "XRP-USD", "SOL-USD", "ADA-USD"]
 QUERY_RE = re.compile(r"[A-Z0-9]{1,20}")  # coin search: `add sol`, `add solana`
 ZOOMS = (1, 2, 4)  # chart columns per candle
 VIEWS = ("split", "chart", "watchlist")  # `f` cycles through these
 BOOK_MIN_WIDTH = 140  # narrower terminals start with the book hidden so the chart keeps its room (`b` shows it)
+CHART_REFRESH = 15  # seconds between re-reads of the chart's candles: ticks carry no volume, and none arrive in an outage
 BOOK_DELAY = 0.3  # seconds a pair must stay selected before its book (a ~1 MB snapshot) is requested
 
 
@@ -121,16 +128,35 @@ def alerts_mtime() -> int | None:
         return None
 
 
-def watch_pid() -> int | None:
-    """pid of a running `crypto-terminal watch`, if any (a pid file left by a crash doesn't count)."""
+def lock_watch():
+    """Claim the watch lock; keep the returned file open to hold it. None if another `watch` has it.
+    The system frees the lock when the process ends, however it ends, so a crash never leaves it taken."""
+    WATCH_PID_FILE.parent.mkdir(parents=True, exist_ok=True)
+    file = WATCH_PID_FILE.open("a+", encoding="utf-8")
     try:
-        pid = int(WATCH_PID_FILE.read_text(encoding="utf-8"))
-        os.kill(pid, 0)
-    except PermissionError:
-        return pid  # alive, owned by another user
-    except (OSError, ValueError):
+        fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        file.close()
         return None
-    return pid
+    file.truncate(0)
+    file.write(str(os.getpid()))
+    file.flush()
+    return file
+
+
+def watch_pid() -> int | None:
+    """pid of a running `crypto-terminal watch`, if any."""
+    if fcntl is None:
+        return None
+    try:
+        with WATCH_PID_FILE.open(encoding="utf-8") as file:
+            try:
+                fcntl.flock(file, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return int(file.read())
+    except (OSError, ValueError):
+        pass
+    return None  # no file, or nobody holds its lock
 
 
 def parse_command(text: str) -> tuple[str, str | list[str] | Alert | int | None]:
@@ -216,8 +242,9 @@ class TerminalApp(App):
     ]
 
     def compose(self) -> ComposeResult:
-        yield Static("CRYPTO TERMINAL · COINBASE SPOT · [1-6] [ ] timeframe · [+ -] zoom · [f] view · "
-                     "[b] book [g] group · [x] exchanges [d] perps [c] correlation · [/] command", id="title", markup=False)
+        # the keys fit in 80 columns; the name comes last because a narrow window cuts the end off
+        yield Static("/ cmd  1-6 candles  +- zoom  f view  b book  g group  x exch  d perps  c corr"
+                     "  │  CRYPTO TERMINAL · COINBASE SPOT", id="title", markup=False)
         with Horizontal(id="main"):
             yield PriceTable(id="watchlist")
             with Vertical(id="chart-col"):
@@ -264,6 +291,7 @@ class TerminalApp(App):
         self.sync_perp_alerts()
         self.load_products()
         self.set_interval(1, self.refresh_status)
+        self.set_interval(CHART_REFRESH, lambda: self.load_chart(refresh=True))
         self.refresh_status()
 
     def on_resize(self):
@@ -544,7 +572,7 @@ class TerminalApp(App):
         for symbol in symbols:  # one at a time: a long watchlist stays well inside Coinbase's rate limit
             try:
                 pane.candles[symbol] = await fetch_candles(self.http, symbol, granularity)
-            except httpx.HTTPError:
+            except (httpx.HTTPError, ValueError):  # ValueError: a reply that isn't JSON
                 pass  # the pane says "history unavailable" for this pair
             pane.refresh()
         pane.loading, pane.fetched_at = False, time.time()
@@ -558,20 +586,33 @@ class TerminalApp(App):
         self.query_one("#bar", Static).update(bar)
 
     @work(exclusive=True, group="chart")
-    async def load_chart(self):
+    async def load_chart(self, refresh: bool = False):
+        """`refresh` re-reads the pair already on screen, and leaves its candles up if that fails."""
         # exclusive: a newer selection cancels this fetch, so a slow reply can't draw the wrong pair
         chart = self.query_one(ChartPane)
         if self.selected not in self.symbols:
             chart.show_message("watchlist empty: press / then `add BTC-USD`")
             return
         symbol, (label, granularity) = self.selected, GRANULARITIES[self.timeframe]
-        chart.show_message(f"loading {symbol} {label}…")
+        refresh = refresh and bool(chart.candles)  # nothing drawn (the last load failed): a full load
+        if not refresh:
+            chart.show_message(f"loading {symbol} {label}…")
         try:
-            candles = await fetch_candles(self.http, symbol, granularity)
-        except httpx.HTTPError as e:
+            now = int(time.time())
+            candles = await fetch_candles(self.http, symbol, granularity, now)
+        except (httpx.HTTPError, ValueError) as e:  # ValueError: a reply that isn't JSON
+            if refresh:
+                return
             chart.show_message(f"{symbol} {label}: history unavailable ({type(e).__name__})")
             return
-        chart.show(symbol, label, granularity, candles)
+        if candles or not refresh:
+            chart.show(symbol, label, granularity, candles, now - MAX_CANDLES * granularity, now)
+        try:
+            while chart.missing_today():
+                earlier = await fetch_candles(self.http, symbol, granularity, chart.since)
+                chart.prepend(earlier, chart.since - MAX_CANDLES * granularity)
+        except (httpx.HTTPError, ValueError):
+            pass  # VWAP stays hidden until a refresh gets the rest of the day
 
     # ── command bar ──
 
@@ -603,6 +644,7 @@ class TerminalApp(App):
             chart = self.query_one(ChartPane)
             chart.set_indicators(chart.indicators ^ set(arg) if arg else ())  # toggle
             save_indicators(chart.indicators)
+            self.load_chart(refresh=True)  # VWAP may need candles from earlier today
         elif cmd == "alert":
             self.add_alert(arg)
         elif cmd == "alerts":
@@ -622,6 +664,9 @@ class TerminalApp(App):
         else:
             self.symbols.remove(arg)
             self.watchlist_changed()
+            if any(a.symbol == arg for a in self.alerts) and not self.watch:
+                self.notify(f"{arg} still has alerts, which won't be checked while it's off the watchlist "
+                            "(`alerts` lists them, `unalert N` removes one)", severity="warning", markup=False)
 
     @work(group="commands")
     async def add_symbol(self, symbol: str):
@@ -652,10 +697,12 @@ class TerminalApp(App):
             self.push_screen(PairPicker(query, matches), lambda symbol: symbol and self.add_symbol(symbol))
 
     def describe(self, alert: Alert) -> str:
+        unchecked = "" if alert.symbol in self.symbols or self.watch else " (not checked: off the watchlist)"
         if not alert.repeats:
-            return str(alert)
+            return f"{alert}{unchecked}"
         warming = self.watcher.warming(alert)
-        return f"{alert} ↻" + (f" (warming up: {math.ceil(warming / 60)}m of trades to go)" if warming > 0 else "")
+        warmup = f" (warming up: {math.ceil(warming / 60)}m of trades to go)" if warming > 0 else ""
+        return f"{alert} ↻{unchecked}{warmup}"
 
     def set_push(self, url: str | None):
         if url is None:

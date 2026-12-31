@@ -223,7 +223,7 @@ async def fake_exists(client, symbol):
     return any(p.id == symbol for p in PRODUCTS)
 
 
-async def fake_candles(client, symbol, granularity):
+async def fake_candles(client, symbol, granularity, end=None):
     """A random walk that ends at the pair's current price, so the live bar carries on from it."""
     p, walk = pair(symbol), random.Random(f"{symbol}{granularity}")
     vol = p.vol * (granularity / 0.3) ** 0.5 * 0.35
@@ -231,7 +231,7 @@ async def fake_candles(client, symbol, granularity):
     for _ in range(MAX_CANDLES - 1):
         closes.append(closes[-1] / (1 + walk.gauss(0, vol)))
     closes.reverse()
-    now = time.time()
+    now = end or time.time()
     start = now - now % granularity - (MAX_CANDLES - 1) * granularity
     candles, prev = [], closes[0]
     for i, close in enumerate(closes):
@@ -251,8 +251,8 @@ class DemoApp(app_module.TerminalApp):
     def compose(self):
         for widget in super().compose():
             if getattr(widget, "id", None) == "title":
-                widget = Static("CRYPTO TERMINAL · DEMO DATA (made up, not a real market) · [1-6] [ ] timeframe · "
-                                "[f] view · [b] book [g] group · [x] exchanges [d] perps · [/] command",
+                widget = Static("/ cmd  1-6 candles  +- zoom  f view  b book  g group  x exch  d perps  c corr"
+                                "  │  CRYPTO TERMINAL · DEMO DATA (made up, not a real market)",
                                 id="title", markup=False)
             yield widget
 
@@ -265,6 +265,7 @@ for name, value in {"Feed": DemoFeed, "BookFeed": DemoBookFeed, "VENUES": VENUES
                     "product_exists": fake_exists, "fetch_candles": fake_candles, "push": no_push,
                     "desktop_notify": lambda title, message: None}.items():
     setattr(app_module, name, value)
+app_module.CHART_REFRESH = 3600  # each made-up fetch is a new walk: re-reading it would redraw the past
 
 if __name__ == "__main__":
     DemoApp().run()

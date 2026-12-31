@@ -91,7 +91,7 @@ def offline(tmp_path, monkeypatch):
     async def fake_products(client):
         return PRODUCTS
 
-    async def fake_candles(client, symbol, granularity):
+    async def fake_candles(client, symbol, granularity, end=None):
         now = time.time()
         start = now - now % granularity - 9 * granularity
         return [Candle(start + i * granularity, 100.0 + i, 101.0 + i, 99.0 + i, 100.5 + i, 3.0) for i in range(10)]
@@ -354,7 +354,7 @@ async def test_bracket_keys_step_timeframe_and_clamp(offline):
 async def test_zoom_redraws_without_fetching_and_f_cycles_views(offline, monkeypatch):
     fetches = []
 
-    async def many_candles(client, symbol, granularity):
+    async def many_candles(client, symbol, granularity, end=None):
         fetches.append(granularity)
         now = time.time()
         start = now - now % granularity - 299 * granularity
@@ -589,13 +589,13 @@ async def test_alert_changes_from_another_process_are_picked_up_and_a_running_wa
         assert app.alerts == [app_module.Alert("BTC-USD", ">", 100)]
         assert app.query_one(PriceTable).get_cell("BTC-USD", "sym").plain == "BTC-USD 🔔"
 
-        (offline.parent / "watch.pid").write_text(str(os.getpid()), encoding="utf-8")  # `crypto-terminal watch` is running
+        lock = app_module.lock_watch()  # `crypto-terminal watch` is running
         await pilot.pause(1.2)
         assert f"alerts checked by watch (pid {os.getpid()})" in str(app.query_one("#status").render())
         FakeFeed.instances[-1].on_tick(Tick("BTC-USD", 101.0, 90.0))
         assert DESKTOP == [] and len(app.alerts) == 1  # watch fires it, not the terminal too
 
-        (offline.parent / "watch.pid").write_text("999999999", encoding="utf-8")  # watch crashed: a stale pid file doesn't count
+        lock.close()  # watch crashed: its pid file is still there
         await pilot.pause(1.2)
         FakeFeed.instances[-1].on_tick(Tick("BTC-USD", 101.0, 90.0))
         assert DESKTOP == ["BTC-USD > 100.00 · now 101.00"] and app.alerts == []
@@ -753,12 +753,13 @@ async def test_funding_and_liq_alerts_open_perp_feeds_only_for_their_pairs(offli
 
         await type_command(pilot, "alert ETH-USD liq 100k")
         await pilot.pause()
-        (offline.parent / "watch.pid").write_text(str(os.getpid()), encoding="utf-8")  # a running watch checks them instead
+        lock = app_module.lock_watch()  # a running watch checks them instead
         await pilot.pause(1.2)
         PERP_FEEDS[-1].handle({"topic": "allLiquidation.ETHUSDT", "type": "snapshot",
                                "data": [{"T": 1792074622444, "s": "ETHUSDT", "S": "Buy", "v": "50", "p": "2358.95"}]})
         await pilot.pause()
         assert len(DESKTOP) == 2
+    lock.close()
 
 
 BINANCE_FUNDING = {"e": "markPriceUpdate", "E": 1792074305000, "s": "ETHUSDT", "p": "2366.1", "i": "2366.5",
@@ -771,7 +772,7 @@ async def test_c_compares_the_selected_pair_with_the_watchlist(offline, monkeypa
 
     fetched = []
 
-    async def candles(client, symbol, granularity):
+    async def candles(client, symbol, granularity, end=None):
         fetched.append((symbol, granularity))
         rng, price, out = random.Random(granularity), 100.0, []
         for i in range(300):
@@ -811,3 +812,129 @@ async def test_c_compares_the_selected_pair_with_the_watchlist(offline, monkeypa
         await pilot.press("c")
         await pilot.pause()
         assert not pane.display and not [w for w in app.workers if w.group == "correlation" and w.is_running]
+
+
+async def test_open_panes_can_squeeze_the_trade_tape_to_nothing(offline):
+    app = TerminalApp()
+    async with app.run_test(size=(150, 24)) as pilot:  # perps take 18 of the 22 rows
+        await pilot.pause(0.2)
+        feed = FakeBookFeed.instances[-1]
+        feed.add_trade(Trade(1, "17:00:00", 100.0, 1.0, True, 2))
+        await pilot.press("d")
+        await pilot.pause(0.5)  # a redraw of the squeezed pane
+        assert app.is_running and app.query_one(DepthPane).size.height == 4
+
+
+async def test_a_reply_that_is_not_json_does_not_crash_the_chart_or_correlation(offline, monkeypatch):
+    async def html(client, symbol, granularity, end=None):
+        return json.loads("<html>")
+
+    monkeypatch.setattr(app_module, "fetch_candles", html)
+    app = TerminalApp()
+    async with app.run_test(size=(150, 50)) as pilot:
+        await pilot.press("c")
+        await pilot.pause(0.3)
+        assert app.is_running
+        assert "history unavailable" in app.query_one(ChartPane).message
+        assert "history unavailable" in app.query_one(CorrelationPane).render().plain
+
+
+async def test_chart_rereads_candles_while_open_and_retries_a_failed_load(offline, monkeypatch):
+    import httpx
+
+    good, fail, calls = app_module.fetch_candles, True, 0
+
+    async def candles(client, symbol, granularity, end=None):
+        nonlocal calls
+        calls += 1
+        if fail:
+            raise httpx.ConnectError("offline")
+        return await good(client, symbol, granularity)
+
+    monkeypatch.setattr(app_module, "fetch_candles", candles)
+    monkeypatch.setattr(app_module, "CHART_REFRESH", 0.2)
+    app = TerminalApp()
+    async with app.run_test(size=(150, 40)) as pilot:
+        await pilot.pause(0.1)
+        chart = app.query_one(ChartPane)
+        assert "history unavailable" in chart.message
+        fail = False
+        await pilot.pause(0.4)
+        assert [c.v for c in chart.candles] == [3.0] * 10  # loaded without reselecting the pair
+
+        chart.candles[-2] = chart.candles[-2]._replace(v=0.0)  # as ticks leave a candle: no volume
+        await pilot.pause(0.4)
+        assert chart.candles[-2].v == 3.0
+        fail, calls = True, 0
+        await pilot.pause(0.4)
+        assert calls and len(chart.candles) == 10  # a failed refresh leaves the chart up
+
+
+async def test_vwap_on_1m_candles_covers_the_whole_utc_day(offline, monkeypatch):
+    from types import SimpleNamespace
+
+    from crypto_terminal import widgets
+    from crypto_terminal.indicators import vwap
+
+    now = 20_000 * 86400 + 12 * 3600 + 30  # 12:00:30 UTC: the last 300 candles start at 07:00
+    ends = []
+
+    def minute(t):
+        return Candle(t, 0, 0, 0, 100.0 if t % 86400 < 6 * 3600 else 200.0, 1.0)
+
+    async def candles(client, symbol, granularity, end=None):
+        ends.append(end)
+        first = -(-(end - 300 * 60) // 60) * 60
+        return [minute(t) for t in range(first, end + 1, 60)]
+
+    clock = SimpleNamespace(time=lambda: now, monotonic=time.monotonic)
+    monkeypatch.setattr(app_module, "time", clock)
+    monkeypatch.setattr(widgets, "time", clock)
+    monkeypatch.setattr(app_module, "fetch_candles", candles)
+    app = TerminalApp()
+    async with app.run_test(size=(150, 40)) as pilot:
+        await pilot.pause(0.2)
+        chart = app.query_one(ChartPane)
+        assert len(ends) == 1 and vwap(chart.candles, chart.since)[-1] is None  # not a 5-hour VWAP posing as the day's
+        await type_command(pilot, "ind vwap")
+        midnight = now // 86400 * 86400
+        today = [minute(t) for t in range(midnight, now, 60)]
+        assert vwap(chart.candles, chart.since)[-1] == pytest.approx(vwap(today)[-1])
+        times = [c.t for c in chart.candles]
+        assert times == sorted(set(times)) and chart.since <= midnight
+
+        ends.clear()
+        now += 60
+        app.load_chart(refresh=True)
+        await pilot.pause(0.2)
+        assert len(ends) == 1  # the rest of the day is already here
+        today.append(minute(now // 60 * 60))
+        assert vwap(chart.candles, chart.since)[-1] == pytest.approx(vwap(today)[-1])
+
+        now += 6 * 3600  # asleep for 6 hours: the kept candles no longer reach the new ones
+        app.load_chart(refresh=True)
+        await pilot.pause(0.2)
+        times = [c.t for c in chart.candles]
+        assert {b - a for a, b in zip(times, times[1:])} == {60} and chart.since <= midnight
+
+
+async def test_removing_a_pair_says_its_alerts_stop_being_checked(offline):
+    app_module.save_alerts([app_module.Alert("ADA-USD", ">", 2), app_module.Alert("BTC-USD", "spread", 5)])
+    app = TerminalApp()
+    async with app.run_test(size=(150, 40)) as pilot:
+        await pilot.pause()
+        await type_command(pilot, "rm SOL-USD")  # no alerts: nothing to say
+        assert not app._notifications
+        await type_command(pilot, "rm ADA-USD")
+        assert "ADA-USD still has alerts" in [n.message for n in app._notifications][-1]
+        await type_command(pilot, "alerts")
+        assert [n.message for n in app._notifications][-1] == (
+            "1. ADA-USD > 2.0000 (not checked: off the watchlist)\n2. BTC-USD spread > 5 bp ↻")
+
+
+async def test_every_key_in_the_title_bar_fits_80_columns(offline):
+    app = TerminalApp()
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        title = app.query_one("#title")
+        assert "c corr" in str(title.render())[:title.content_size.width]
