@@ -251,8 +251,8 @@ class DemoApp(app_module.TerminalApp):
     def compose(self):
         for widget in super().compose():
             if getattr(widget, "id", None) == "title":
-                widget = Static("CRYPTO TERMINAL · DEMO DATA (made up, not a real market) · [1-6] [ ] timeframe · "
-                                "[f] view · [b] book [g] group · [x] exchanges [d] perps · [/] command",
+                widget = Static("/ cmd  1-6 candles  +- zoom  f view  b book  g group  x exch  d perps  c corr"
+                                "  │  CRYPTO TERMINAL · DEMO DATA (made up, not a real market)",
                                 id="title", markup=False)
             yield widget
 

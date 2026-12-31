@@ -930,3 +930,11 @@ async def test_removing_a_pair_says_its_alerts_stop_being_checked(offline):
         await type_command(pilot, "alerts")
         assert [n.message for n in app._notifications][-1] == (
             "1. ADA-USD > 2.0000 (not checked: off the watchlist)\n2. BTC-USD spread > 5 bp ↻")
+
+
+async def test_every_key_in_the_title_bar_fits_80_columns(offline):
+    app = TerminalApp()
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        title = app.query_one("#title")
+        assert "c corr" in str(title.render())[:title.content_size.width]

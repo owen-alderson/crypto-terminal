@@ -242,8 +242,9 @@ class TerminalApp(App):
     ]
 
     def compose(self) -> ComposeResult:
-        yield Static("CRYPTO TERMINAL · COINBASE SPOT · [1-6] [ ] timeframe · [+ -] zoom · [f] view · "
-                     "[b] book [g] group · [x] exchanges [d] perps [c] correlation · [/] command", id="title", markup=False)
+        # the keys fit in 80 columns; the name comes last because a narrow window cuts the end off
+        yield Static("/ cmd  1-6 candles  +- zoom  f view  b book  g group  x exch  d perps  c corr"
+                     "  │  CRYPTO TERMINAL · COINBASE SPOT", id="title", markup=False)
         with Horizontal(id="main"):
             yield PriceTable(id="watchlist")
             with Vertical(id="chart-col"):
